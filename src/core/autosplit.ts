@@ -1,7 +1,9 @@
 // Auto-split: pick axis-aligned cut planes so every cell fits the bed, then
 // slide each cut to a cheap spot using the model's cross-section profile.
-import type { Manifold } from 'manifold-3d';
-import type { Vec3 } from './ops';
+import type { Manifold, ManifoldToplevel } from 'manifold-3d';
+import { cutByPlanes, planeFrom, toManifold, type Part, type Vec3 } from './ops';
+import { bboxOf, sizeOf } from './mesh';
+import { packPlates } from './pack';
 
 export type Axis = 0 | 1 | 2;
 
@@ -129,3 +131,91 @@ export function autoSplit(solid: Manifold, opts: AutoSplitOptions): AutoSplitRes
   return { cuts, bedAxisForModelAxis: map, profiles };
 }
 
+// ── Corner cuts ──────────────────────────────────────────────────────────────
+// Grid cuts leave the corners of frames, U shapes and the like as L-shaped
+// parts that each fill most of a plate. One more cut just inside the rail turns
+// them into straight pieces that pack tightly.
+
+const planesOf = (cuts: AxisCut[]) => cuts.map((c) => {
+  const pt: Vec3 = [0, 0, 0];
+  pt[c.axis] = c.pos;
+  return planeFrom(c.axis, 0, 0, pt);
+});
+
+/** How the parts would print: plates needed and their total footprint (mm²), oriented and packed the way export does it. */
+export function printCost(parts: Part[], bed: Vec3, gap = 4, margin = 2) {
+  const packed = packPlates(parts.map((p) => p.mesh), bed, gap, margin);
+  const area = packed.placed.reduce((s, p) => { const z = sizeOf(bboxOf(p.mesh.positions)); return s + z[0] * z[1]; }, 0);
+  return { plates: packed.plates, area };
+}
+
+/**
+ * Where a cut would straighten a part: along each axis of a part that fills
+ * little of its bounding box, the spots where its cross-section drops from
+ * "through a whole rail" to "across one bar". Cutting just on the bar side
+ * splits the L into two straight pieces.
+ */
+function cornerCandidates(wasm: ManifoldToplevel, parts: Part[], samples = 100): AxisCut[] {
+  const found: AxisCut[] = [];
+  for (const p of parts) {
+    const size = sizeOf(p.bbox);
+    if (p.volume > 0.35 * size[0] * size[1] * size[2]) continue; // solid-ish: nothing to straighten
+    const m = toManifold(wasm, p.mesh);
+    for (const axis of [0, 1, 2] as Axis[]) {
+      if (size[axis] < 30) continue;
+      const lo = p.bbox.min[axis], hi = p.bbox.max[axis], h = (hi - lo) / samples;
+      const areas = crossSectionProfile(m, axis, lo, hi, samples);
+      const bars = areas.filter((a) => a > 1e-6).sort((a, b) => a - b);
+      if (!bars.length) continue;
+      const bar = bars[Math.floor(bars.length * 0.1)]; // a typical "one bar" cross-section
+      const thin = (a: number) => a > 1e-6 && a <= bar * 1.6, thick = (a: number) => a >= bar * 3;
+      for (let i = 0; i < samples; i++) {
+        if (thick(areas[i]) && thin(areas[i + 1])) found.push({ axis, pos: lo + (i + 1.25) * h });
+        if (thin(areas[i]) && thick(areas[i + 1])) found.push({ axis, pos: lo + (i - 0.25) * h });
+      }
+    }
+    m.delete();
+  }
+  return found.filter((c, i) => !found.slice(0, i).some((o) => o.axis === c.axis && Math.abs(o.pos - c.pos) < 2));
+}
+
+export interface CornerResult { cuts: AxisCut[]; added: AxisCut[]; platesBefore: number; platesAfter: number }
+
+/**
+ * Add corner cuts to `cuts` while they save plates. Greedy: each round tries
+ * every candidate and keeps the one that needs the fewest plates (or, at equal
+ * plates, clearly less plate area, since one corner alone often can't free a
+ * plate but a pair can). Afterwards drops any added cut that isn't pulling its
+ * weight, and gives up entirely unless the plate count went down.
+ */
+export function addCornerCuts(wasm: ManifoldToplevel, solid: Manifold, cuts: AxisCut[], opts: AutoSplitOptions, maxExtra = 6): CornerResult {
+  const evaluate = (cs: AxisCut[]) => {
+    const parts = cutByPlanes(solid, planesOf(cs));
+    const ok = parts.every((p) => Math.max(...sizeOf(p.bbox)) >= opts.minPart);
+    return { parts, ok, ...printCost(parts, opts.bed) };
+  };
+  const start = evaluate(cuts);
+  let current = cuts, best = start;
+  const crowded = (c: AxisCut, cs: AxisCut[]) => cs.some((o) => o.axis === c.axis && Math.abs(o.pos - c.pos) < opts.minPart);
+  for (let round = 0; round < maxExtra; round++) {
+    let pick: { cut: AxisCut; r: ReturnType<typeof evaluate> } | null = null;
+    for (const cut of cornerCandidates(wasm, best.parts)) {
+      if (crowded(cut, current)) continue;
+      const r = evaluate([...current, cut]);
+      if (!r.ok) continue;
+      const ref = pick?.r ?? best;
+      if (r.plates < ref.plates || (r.plates === ref.plates && r.area < ref.area * (pick ? 1 : 0.97))) pick = { cut, r };
+    }
+    if (!pick) break;
+    current = [...current, pick.cut];
+    best = pick.r;
+  }
+  // prune: an added cut whose removal doesn't cost a plate isn't needed
+  for (const cut of current.filter((c) => !cuts.includes(c))) {
+    const without = current.filter((c) => c !== cut);
+    if (evaluate(without).plates <= best.plates) current = without;
+  }
+  const after = current === cuts ? start.plates : evaluate(current).plates;
+  if (after >= start.plates) return { cuts, added: [], platesBefore: start.plates, platesAfter: start.plates };
+  return { cuts: current, added: current.filter((c) => !cuts.includes(c)), platesBefore: start.plates, platesAfter: after };
+}

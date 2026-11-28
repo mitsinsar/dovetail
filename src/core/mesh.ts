@@ -59,3 +59,27 @@ export function weld(soup: Float32Array, tol = 1e-4): IndexedMesh {
   }
   return { positions: new Float32Array(pos), indices: idx.slice(0, out) };
 }
+
+/** Is point `p` inside the closed mesh? Counts crossings of a ray (slightly skewed off the axes). */
+export function containsPoint(mesh: IndexedMesh, p: [number, number, number]): boolean {
+  const { positions: v, indices: ix } = mesh;
+  const d = [1, 0.000123, 0.000457];
+  let hits = 0;
+  for (let t = 0; t < ix.length; t += 3) {
+    const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
+    const e1 = [v[b] - v[a], v[b + 1] - v[a + 1], v[b + 2] - v[a + 2]];
+    const e2 = [v[c] - v[a], v[c + 1] - v[a + 1], v[c + 2] - v[a + 2]];
+    // Möller–Trumbore
+    const h = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+    const det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+    if (Math.abs(det) < 1e-12) continue;
+    const s = [p[0] - v[a], p[1] - v[a + 1], p[2] - v[a + 2]];
+    const uu = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det;
+    if (uu < 0 || uu > 1) continue;
+    const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]];
+    const vv = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+    if (vv < 0 || uu + vv > 1) continue;
+    if ((e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det > 0) hits++;
+  }
+  return hits % 2 === 1;
+}

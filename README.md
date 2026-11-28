@@ -34,15 +34,20 @@ Big prints don't fit on a 256 mm bed, let alone a 180 mm one. Splitting them in 
 | | |
 |---|---|
 | **Smart auto-split** | Fits any bed. Cuts slide to small cross-sections and away from feature edges, so you don't get slivers. [How it works →](docs/how-it-works.md#auto-split) |
-| **Manual planes** | Add planes on X, Y or Z, move them, and tilt them up to ±60° on two axes. |
-| **Connectors** | Pegs, dowels (with loose pins) or sliding dovetails, placed automatically on every face. Change the type, size, depth or clearance of any single connector. |
+| **Manual planes** | Add planes on X, Y or Z, drag them in the 3D view or move them with the slider, and tilt them up to ±60° on two axes. |
+| **Corner cuts** | Frames and U shapes leave L-shaped corner parts that hog a plate each. Auto-split adds a cut just inside the rail when that saves plates. |
+| **Connectors** | Pegs, dowels (with loose pins) or sliding dovetails, placed automatically on every face. Change the type, size, depth or clearance of any single connector. A side-view drawing shows the shape as you change it. |
+| **Numbered faces** | Matching numbers are engraved into both sides of every cut face, so you know which parts go together. With dovetails you also get the order to slide them in. |
 | **Tolerance test coupon** | A small print with six clearances (0.05–0.30 mm) so you can dial in the fit before printing the big parts. |
 | **Print orientation** | Every part is laid on its best flat face: most bed contact, least overhang, lowest height. |
 | **Multi-plate packing** | Packs real footprints rather than bounding boxes, so parts nest into each other's gaps. Tries several orders and keeps the fewest plates. |
 | **Slicer-native export** | One 3MF with the plates already set up for Bambu Studio and OrcaSlicer (36 plates) or PrusaSlicer 2.9+ (9 beds). A per-plate zip for Cura and others, or a plain STL or STEP zip. |
 | **Printer presets** | 19 printers from Bambu Lab, Prusa, Creality, Elegoo, QIDI and Voron, or a custom bed. Remembered per browser. |
+| **Filament & time** | A rough estimate per part, per plate and in total, for the material and infill you print with. |
+| **Projects and undo** | Save a `.dovetail` project (model plus every setting) and reopen it later. Undo and redo every edit with ⌘Z / ⇧⌘Z. |
+| **Mesh repair** | STLs with small holes, flipped or doubled faces are repaired on load. |
 | **STEP** | Open `.step`/`.stp` files straight from CAD; OpenCascade tessellates them in the browser, in their own units. Export the cut parts back as STEP solids for further work in CAD. |
-| **Units** | STL has no units. Switch between mm, cm, inch and µm, or type the real length of the longest side. Files over 3 m are assumed to be µm. |
+| **Units** | Show and type every length in mm, cm or inches. STL has no units: say what the file is in (mm, cm, inch or µm) or type the real length of the longest side. Files over 3 m are assumed to be µm. |
 | **Private** | Static site, no server, no upload, no account. Geometry runs in a Web Worker using [manifold-3d](https://github.com/elalish/manifold) compiled to WebAssembly. |
 
 ## Screenshots
@@ -119,7 +124,8 @@ If a model needs more plates than the slicer supports, Dovetail exports one file
 - [x] Pegs, dowels and dovetails with per-connector edits and a clearance test coupon
 - [x] Print orientation and footprint packing across plates
 - [x] Printer presets and native multi-plate projects for Bambu Studio, OrcaSlicer and PrusaSlicer
-- [ ] Drag cut planes directly in the 3D view
+- [x] Drag cut planes directly in the 3D view
+- [x] Engraved face numbers, corner cuts, mesh repair, projects, undo, filament estimate
 
 Ideas and bug reports are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

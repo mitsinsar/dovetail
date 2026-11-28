@@ -2,11 +2,14 @@
 import Module, { type Manifold, type ManifoldToplevel } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { weld, bboxOf } from '../core/mesh';
-import { parseSTL } from '../core/stl';
+import { parseSTL, writeSTL } from '../core/stl';
 import { isSTEP, parseSTEP, type Occt } from '../core/step';
 import { toManifold, fromManifold, cutBodies, toParts, type Plane } from '../core/ops';
 import { placeConnectors, applyConnectors, makeCoupon } from '../core/connectors';
-import { autoSplit } from '../core/autosplit';
+import { autoSplit, addCornerCuts } from '../core/autosplit';
+import { repairMesh, describeRepair } from '../core/repair';
+import { engraveLabels, faceLinks } from '../core/labels';
+import { makeRook } from '../core/sample';
 import { packPlates } from '../core/pack';
 import type { Request, Response } from './protocol';
 
@@ -57,20 +60,35 @@ async function handle(req: Request): Promise<Response> {
       model?.delete();
       model = null;
       const bodies: Manifold[] = [];
+      let repaired: string | undefined;
       try {
-        for (const soup of soups) bodies.push(toManifold(wasm, weld(scale === 1 ? soup : soup.map((v) => v * scale))));
+        for (const soup of soups) {
+          const scaled = scale === 1 ? soup : soup.map((v) => v * scale);
+          try {
+            bodies.push(toManifold(wasm, weld(scaled)));
+          } catch (first) {
+            // not watertight: repair, welding a little looser each time
+            let fixed: Manifold | null = null;
+            for (const tol of [1e-4, 1e-3, 1e-2]) {
+              const r = repairMesh(weld(scaled, tol));
+              try { fixed = toManifold(wasm, r.mesh); repaired = describeRepair(r.report); break; } catch { /* try looser */ }
+            }
+            if (!fixed) throw first;
+            bodies.push(fixed);
+          }
+        }
         // bodies of a STEP assembly may touch or overlap, so merge them into one solid
         model = bodies.length === 1 ? bodies[0] : wasm.Manifold.union(bodies);
       } catch (e) {
         return { type: 'error', message: format === 'step'
-          ? `A body in this STEP file did not tessellate into a closed solid, so it can't be cut cleanly. (${String(e)})`
-          : `Mesh is not watertight, so it can't be cut cleanly. Repair it first (e.g. in PrusaSlicer or Meshmixer). (${String(e)})` };
+          ? `A body in this STEP file did not tessellate into a closed solid and the automatic repair couldn't close it, so it can't be cut cleanly. (${String(e)})`
+          : `Mesh is not watertight and the automatic repair couldn't close it, so it can't be cut cleanly. Repair it first (e.g. in PrusaSlicer or Meshmixer). (${String(e)})` };
       } finally {
         if (bodies.length > 1) for (const b of bodies) b.delete();
       }
       // send back manifold's own mesh so the view matches what gets cut
       const mesh = fromManifold(model);
-      return { type: 'loaded', mesh, bbox: bboxOf(mesh.positions), volume: model.volume(), triangles: mesh.indices.length / 3, scale, rawMax, format };
+      return { type: 'loaded', mesh, bbox: bboxOf(mesh.positions), volume: model.volume(), triangles: mesh.indices.length / 3, scale, rawMax, format, repaired };
     }
     case 'cut': {
       if (!model) return { type: 'error', message: 'No model loaded' };
@@ -81,9 +99,12 @@ async function handle(req: Request): Promise<Response> {
       if (!connectors) ({ connectors, skipped } = placeConnectors(model, planes, req.settings));
       const bodies = cutBodies(model, planes);
       const applied = applyConnectors(wasm, bodies, planes, connectors, req.settings.clearance);
+      const used = connectors.filter((c) => applied.used.has(c.id));
+      const labels = req.labels ? engraveLabels(wasm, model, applied.bodies, planes, used, req.settings.clearance) : [];
       const parts = toParts(applied.bodies);
       const pins = toParts(applied.pins, 'pin');
-      return { type: 'cut', parts, pins, connectors, applied: [...applied.used], skipped, ms: performance.now() - t0 };
+      const links = faceLinks(parts, planes, labels, used.filter((c) => c.type === 'dovetail'));
+      return { type: 'cut', parts, pins, connectors, applied: [...applied.used], skipped, links, ms: performance.now() - t0 };
     }
     case 'coupon': {
       const parts = makeCoupon(wasm, req.connector, req.radius, req.depth).map(({ name, solid }) => {
@@ -99,8 +120,17 @@ async function handle(req: Request): Promise<Response> {
     case 'autosplit': {
       if (!model) return { type: 'error', message: 'No model loaded' };
       const t0 = performance.now();
-      const result = autoSplit(model, { bed: req.bed, margin: req.margin, minPart: req.minPart, reserve: req.reserve });
-      return { type: 'autosplit', result, ms: performance.now() - t0 };
+      const opts = { bed: req.bed, margin: req.margin, minPart: req.minPart, reserve: req.reserve };
+      const result = autoSplit(model, opts);
+      const corners = req.cornerCuts && result.cuts.length ? addCornerCuts(wasm, model, result.cuts, opts) : null;
+      if (corners) result.cuts = corners.cuts;
+      return { type: 'autosplit', result, corners, ms: performance.now() - t0 };
+    }
+    case 'sample': {
+      const rook = makeRook(wasm);
+      const file = writeSTL(fromManifold(rook), 'rook');
+      rook.delete();
+      return { type: 'sample', name: 'rook', file };
     }
   }
 }
@@ -115,6 +145,7 @@ self.onmessage = async (ev: MessageEvent<{ id: number; req: Request }>) => {
   }
   const transfer: Transferable[] = [];
   if (res.type === 'loaded') transfer.push(res.mesh.positions.buffer, res.mesh.indices.buffer);
+  if (res.type === 'sample') transfer.push(res.file);
   if (res.type === 'pack') for (const p of res.result.placed) transfer.push(p.mesh.positions.buffer);
   if (res.type === 'cut') for (const p of [...res.parts, ...res.pins]) transfer.push(p.mesh.positions.buffer, p.mesh.indices.buffer);
   (self as DedicatedWorkerGlobalScope).postMessage({ id, res }, transfer);

@@ -25,7 +25,7 @@ export interface ConnectorSettings {
 
 export const DEFAULT_CLEARANCE: Record<ConnectorType, number> = { peg: 0.15, dowel: 0.1, dovetail: 0.25 };
 const WALL = 1.2; // min material around a hole
-const DOVETAIL_FLARE = Math.tan((15 * Math.PI) / 180);
+export const DOVETAIL_FLARE = Math.tan((15 * Math.PI) / 180);
 
 // ---------- small vector helpers ----------
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -199,6 +199,18 @@ export function protrusionReserve(type: ConnectorType | 'none', minPart: number)
 }
 
 const round = (x: number) => Math.round(x * 100) / 100;
+
+/** Area on a cut face other features (labels) must stay clear of: a disc, or with `across`, a band through `c`. */
+export interface Keepout { c: Vec3; r: number; across?: Vec3 }
+
+/** The part of the face a connector takes up, plus 1 mm. */
+export function connectorKeepout(c: Connector, n: Vec3, clr: number): Keepout {
+  if (c.type === 'dovetail') return { c: c.at, r: c.radius + c.depth * DOVETAIL_FLARE + clr + 1, across: norm(cross(c.slide, n)) };
+  return { c: c.at, r: c.radius + clr + (c.type === 'peg' ? 0 : WALL) + 1 };
+}
+
+/** Two parts meeting on a piece of a cut face: `a` on the normal side, `b` on the other. */
+export interface FaceLink { plane: number; a: number; b: number; label?: number; slide?: Vec3 }
 
 // ---------- application ----------
 export interface AppliedResult { bodies: Manifold[]; pins: Manifold[]; used: Set<string> }

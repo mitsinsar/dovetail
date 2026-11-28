@@ -26,6 +26,11 @@ Dovetail is a static web app. Everything below happens in your browser; there is
 | `ops.ts` | Mesh ⇄ manifold conversion, plane math, cut and split into bodies |
 | `autosplit.ts` | Cross-section profiles and cut placement |
 | `connectors.ts` | Connector placement, peg/dowel/dovetail booleans, test coupon |
+| `labels.ts` | Engraved face numbers, which parts meet where |
+| `assembly.ts` | Slide-in order for dovetailed parts |
+| `repair.ts` | Mesh repair for STLs that aren't watertight |
+| `estimate.ts` | Filament and print-time estimate |
+| `sample.ts` | The demo rook |
 | `orient.ts` | Print orientation candidates |
 | `pack.ts` | Multi-plate footprint packing |
 | `layout.ts` | Bed-fit check, simple fallback layout |
@@ -36,7 +41,7 @@ Dovetail is a static web app. Everything below happens in your browser; there is
 
 ## Load
 
-An STL is a soup of triangles: every triangle repeats its three corners, and nothing says which triangles share an edge. `parseSTL` reads binary or ASCII, then `weld` merges vertices closer than 0.0001 mm into an indexed mesh and drops triangles that collapse. manifold-3d then builds a solid from it, merging any remaining open edges that share positions. If the result isn't watertight, loading fails with an error rather than producing bad cuts later.
+An STL is a soup of triangles: every triangle repeats its three corners, and nothing says which triangles share an edge. `parseSTL` reads binary or ASCII, then `weld` merges vertices closer than 0.0001 mm into an indexed mesh and drops triangles that collapse. manifold-3d then builds a solid from it, merging any remaining open edges that share positions. If the result isn't watertight, `repairMesh` tries to fix it: it drops doubled faces (and face pairs that cancel out), winds every face the same way as its neighbours by flood fill, turns each shell outward, and closes each open boundary loop with a fan around its centre. This is retried with looser welding (0.001, then 0.01 mm). If it still isn't watertight, loading fails with an error rather than producing bad cuts later.
 
 **STEP** is a B-rep: exact surfaces, not triangles. `parseSTEP` hands the file to OpenCascade ([occt-import-js](https://github.com/kovacsv/occt-import-js), ~7 MB of WebAssembly, fetched only when a STEP file is opened), which converts it to millimetres and tessellates each body to 0.01 mm chordal error and 0.1 rad per segment. OpenCascade meshes neighbouring faces with the same edge points, so welding gives a closed mesh. Each body becomes its own solid and they are unioned, since bodies in an assembly often touch or overlap (a bolt in its hole).
 
@@ -66,6 +71,8 @@ cost(i) = area(i) / maxArea                       smaller face = less to join
 
 Cutting through empty space costs nothing, so cuts happily fall into gaps between features. A dynamic program then picks positions for all cuts on that axis at once, minimising the total cost subject to every segment being at least `min part` and at most the usable length. If no solution exists with the minimum number of cuts, it tries one, two or three more; if that still fails it falls back to an even grid.
 
+**Corner cuts.** A grid through a frame or U shape leaves L-shaped corner parts, each filling most of a plate. For every part that fills little of its bounding box, `addCornerCuts` profiles the cross-section along each axis and proposes a cut where it drops from "through a whole rail" to "across one bar". Greedily, each round keeps the candidate that needs the fewest plates (counted by orienting and packing the parts as export would), then drops any added cut that isn't saving a plate. If the plate count doesn't go down, no corner cuts are added.
+
 On the demo rook (520 mm, 256 mm bed) the even split would be at 173.3 and 346.7 mm. The first cut moves down to 169 mm because 173.3 is within `min part` of the decorative band at 190 mm, where the profile changes sharply. The second stays on the even split: the tower there is thin and plain.
 
 ## Connectors
@@ -92,6 +99,10 @@ Dovetails get one per region, centred. The tenon slides vertically when the cut 
 - **Dovetail**: a trapezoid is extruded along the slide direction. The tenon is added to one body (clipped to where the other has material) and the slot, offset outward by `clearance` with mitred corners, is subtracted from the other.
 
 Changing a connector's size, type or clearance re-runs the cut with the edited list, after a short delay so sliders stay responsive.
+
+### Face numbers
+
+`engraveLabels` splits each cut face into the pieces between the other cuts' traces, so each piece belongs to one pair of parts, and numbers them. A number goes where its circle clears every connector on that face, as close to the middle of the piece as possible, at 4–10 mm tall. Seven-segment digits are extruded 0.6 mm into both sides, mirrored on one so both read the right way round, with "up" along world Z when the face is upright. `faceLinks` then probes just either side of each label and each dovetail to record which two parts meet there; `assemblyOrder` uses the dovetails' slide directions to find an order in which every part can slide into place.
 
 ### Test coupon
 
@@ -129,6 +140,12 @@ Each slicer works out which plate an object belongs to from where it sits in one
 
 Over the limit, the export falls back to one file per plate. 3MF files are written by `threemf.ts` and zipped with fflate. **STL zip** writes one binary STL per part and pin, already oriented. **STEP zip** writes one AP214 file per part with `writeSTEP`: a `MANIFOLD_SOLID_BREP` per closed shell, with vertices and edges shared between faces. Neighbouring triangles on the same plane (normals within 1e-6, vertices within 0.0001 mm) are merged into one planar face, with its boundary traced from the edges it doesn't share and holes written as inner bounds, so a cut face arrives in CAD as one face. Curved areas stay one face per triangle, so a STEP file is several times the size of the matching STL.
 
+## Estimate, projects, undo
+
+`estimate` treats a part as a 1.2 mm solid shell over its surface plus infill of the rest, and turns that volume into grams (material density), metres of 1.75 mm filament and hours at an average flow. It's for planning, not quoting.
+
+A project (`project.ts`) is a zip of `project.json` and the model file as opened. Undo keeps up to 100 snapshots of the cut state (planes, connectors, parts and layout), so stepping back doesn't need a recut.
+
 ## Tests
 
-`npm test` runs the geometry tests in Node with no browser: STL round trips and welding, cuts that create several bodies, auto-split, connector application, packing, and the slicer plate layouts. `test/make-*.ts` write sample STLs for trying the app by hand (an arch too big for the bed, a picture frame in 1/100 mm, a plate in micrometres).
+`npm test` runs the geometry tests in Node with no browser: STL round trips and welding, cuts that create several bodies, auto-split and corner cuts, connector application, face labels and assembly order, mesh repair, packing, the slicer plate layouts, and STEP round trips. `test/make-*.ts` write sample STLs for trying the app by hand (an arch too big for the bed, a picture frame in 1/100 mm, a plate in micrometres).
