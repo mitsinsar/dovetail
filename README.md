@@ -24,7 +24,7 @@
 
 Big prints don't fit on a 256 mm bed, let alone a 180 mm one. Splitting them in a slicer or CAD tool means placing every cut by hand, adding alignment features yourself, then arranging the parts on plates. Dovetail does all of it in one place:
 
-1. **Drop an STL.** It checks the size against your printer.
+1. **Drop an STL or STEP file.** It checks the size against your printer.
 2. **Click Auto-split.** Cuts land where the model is thin, not on an arbitrary grid.
 3. **Pick a connector.** Pegs, dowels or dovetails are added to every cut face with the right clearance.
 4. **Export.** Each part is laid flat and packed onto plates, delivered as one slicer project.
@@ -39,8 +39,9 @@ Big prints don't fit on a 256 mm bed, let alone a 180 mm one. Splitting them in 
 | **Tolerance test coupon** | A small print with six clearances (0.05–0.30 mm) so you can dial in the fit before printing the big parts. |
 | **Print orientation** | Every part is laid on its best flat face: most bed contact, least overhang, lowest height. |
 | **Multi-plate packing** | Packs real footprints rather than bounding boxes, so parts nest into each other's gaps. Tries several orders and keeps the fewest plates. |
-| **Slicer-native export** | One 3MF with the plates already set up for Bambu Studio and OrcaSlicer (36 plates) or PrusaSlicer 2.9+ (9 beds). A per-plate zip for Cura and others, or a plain STL zip. |
+| **Slicer-native export** | One 3MF with the plates already set up for Bambu Studio and OrcaSlicer (36 plates) or PrusaSlicer 2.9+ (9 beds). A per-plate zip for Cura and others, or a plain STL or STEP zip. |
 | **Printer presets** | 19 printers from Bambu Lab, Prusa, Creality, Elegoo, QIDI and Voron, or a custom bed. Remembered per browser. |
+| **STEP** | Open `.step`/`.stp` files straight from CAD; OpenCascade tessellates them in the browser, in their own units. Export the cut parts back as STEP solids for further work in CAD. |
 | **Units** | STL has no units. Switch between mm, cm, inch and µm, or type the real length of the longest side. Files over 3 m are assumed to be µm. |
 | **Private** | Static site, no server, no upload, no account. Geometry runs in a Web Worker using [manifold-3d](https://github.com/elalish/manifold) compiled to WebAssembly. |
 
@@ -107,13 +108,13 @@ Then open `http://localhost:8090`, or point your reverse proxy at that port.
 | OrcaSlicer (also Creality Print, Elegoo Slicer) | One `.3mf` project with plates | up to 36 |
 | PrusaSlicer 2.9+ | One `.3mf` project with beds | up to 9 |
 | Cura and others | `.zip` with one `.3mf` per plate | any |
-| Anything | `.zip` of oriented STLs | any |
+| Anything | `.zip` of oriented STLs or STEP files | any |
 
 If a model needs more plates than the slicer supports, Dovetail exports one file per plate instead and tells you.
 
 ## Roadmap
 
-- [x] Load STL, cut with any number of planes (axis + two tilts), split into bodies, exploded view
+- [x] Load STL or STEP, cut with any number of planes (axis + two tilts), split into bodies, exploded view
 - [x] Auto-split sized to the bed, cuts placed from the cross-section profile
 - [x] Pegs, dowels and dovetails with per-connector edits and a clearance test coupon
 - [x] Print orientation and footprint packing across plates
@@ -124,7 +125,7 @@ Ideas and bug reports are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
-Built on [manifold-3d](https://github.com/elalish/manifold) for robust mesh booleans, [three.js](https://threejs.org) with [React Three Fiber](https://github.com/pmndrs/react-three-fiber) and [drei](https://github.com/pmndrs/drei) for the viewer, and [fflate](https://github.com/101arrowz/fflate) for zip and 3MF packaging. Plate layouts follow the slicers' own source (Orca's `PartPlate.cpp`, Prusa's `MultipleBeds.cpp`).
+Built on [manifold-3d](https://github.com/elalish/manifold) for robust mesh booleans, [three.js](https://threejs.org) with [React Three Fiber](https://github.com/pmndrs/react-three-fiber) and [drei](https://github.com/pmndrs/drei) for the viewer, [fflate](https://github.com/101arrowz/fflate) for zip and 3MF packaging, and [occt-import-js](https://github.com/kovacsv/occt-import-js) (OpenCascade, LGPL-2.1, loaded on demand) for reading STEP. Plate layouts follow the slicers' own source (Orca's `PartPlate.cpp`, Prusa's `MultipleBeds.cpp`).
 
 ## License
 

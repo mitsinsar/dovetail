@@ -30,12 +30,15 @@ Dovetail is a static web app. Everything below happens in your browser; there is
 | `pack.ts` | Multi-plate footprint packing |
 | `layout.ts` | Bed-fit check, simple fallback layout |
 | `threemf.ts` | 3MF writer |
+| `step.ts` | STEP reader (via OpenCascade) and writer |
 | `slicers.ts` | Slicer-native multi-plate projects |
 | `printers.ts` | Printer presets and the slicer list |
 
 ## Load
 
 An STL is a soup of triangles: every triangle repeats its three corners, and nothing says which triangles share an edge. `parseSTL` reads binary or ASCII, then `weld` merges vertices closer than 0.0001 mm into an indexed mesh and drops triangles that collapse. manifold-3d then builds a solid from it, merging any remaining open edges that share positions. If the result isn't watertight, loading fails with an error rather than producing bad cuts later.
+
+**STEP** is a B-rep: exact surfaces, not triangles. `parseSTEP` hands the file to OpenCascade ([occt-import-js](https://github.com/kovacsv/occt-import-js), ~7 MB of WebAssembly, fetched only when a STEP file is opened), which converts it to millimetres and tessellates each body to 0.01 mm chordal error and 0.1 rad per segment. OpenCascade meshes neighbouring faces with the same edge points, so welding gives a closed mesh. Each body becomes its own solid and they are unioned, since bodies in an assembly often touch or overlap (a bolt in its hole).
 
 STL has no units. If the longest side is over 3000 units the file is assumed to be in micrometres (some CAD tools export that way) and scaled by 0.001. You can override the unit or type the real size; the worker keeps the raw triangle soup so rescaling doesn't need the file again.
 
@@ -124,7 +127,7 @@ Each slicer works out which plate an object belongs to from where it sits in one
 | PrusaSlicer 2.9+ | Spiral grid, gap = min(100 mm, 0.3 × bed diagonal) (`MultipleBeds.cpp`) | 9 |
 | Cura / other | No multi-plate 3MF: a zip with one 3MF per plate | — |
 
-Over the limit, the export falls back to one file per plate. 3MF files are written by `threemf.ts` and zipped with fflate. **STL zip** writes one binary STL per part and pin, already oriented.
+Over the limit, the export falls back to one file per plate. 3MF files are written by `threemf.ts` and zipped with fflate. **STL zip** writes one binary STL per part and pin, already oriented. **STEP zip** writes one AP214 file per part with `writeSTEP`: a `MANIFOLD_SOLID_BREP` per closed shell, with vertices and edges shared between faces. Neighbouring triangles on the same plane (normals within 1e-6, vertices within 0.0001 mm) are merged into one planar face, with its boundary traced from the edges it doesn't share and holes written as inner bounds, so a cut face arrives in CAD as one face. Curved areas stay one face per triangle, so a STEP file is several times the size of the matching STL.
 
 ## Tests
 

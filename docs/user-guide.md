@@ -4,7 +4,7 @@ A walk through splitting a model, from file to slicer. The screenshots use the d
 
 ## 1. Open a model
 
-Drop an STL anywhere on the page, or click **Open or drop an STL**. Binary and ASCII STL both work.
+Drop an STL or STEP file anywhere on the page, or click **Open or drop an STL or STEP**. Binary and ASCII STL both work, and so do `.step` and `.stp` files from CAD. The first STEP file takes a few seconds longer while the STEP reader loads.
 
 ![The rook loaded, flagged as too big](images/screenshots/02-loaded.png)
 
@@ -16,7 +16,7 @@ Under the file name you'll see the model's size, triangle count and a fit badge:
 | <code>fits rotated</code> | Fits if turned 90° on the bed |
 | <code>too big</code> | Needs cutting |
 
-**Units.** STL files carry no units, so check the size. If it's wrong, switch between **mm / cm / inch / µm**, or type the real length of the longest side into **Longest side**. Files whose longest side is over 3 m are assumed to be in micrometres, which is what some CAD tools export.
+**Units.** STEP files carry their units and are converted to mm, so there's no unit switch for them; you can still type a **Longest side** to rescale. STL files carry no units, so check the size. If it's wrong, switch between **mm / cm / inch / µm**, or type the real length of the longest side into **Longest side**. Files whose longest side is over 3 m are assumed to be in micrometres, which is what some CAD tools export.
 
 ## 2. Choose your printer
 
@@ -97,7 +97,7 @@ Click **Export for &lt;your slicer&gt;**:
 | PrusaSlicer 2.9+ | One `.3mf` project with every bed set up |
 | Cura / other | A `.zip` with one `.3mf` per plate |
 
-**STL zip** downloads every part (and pin) as a separate STL, already oriented.
+**STL zip** downloads every part (and pin) as a separate STL, already oriented. **STEP zip** does the same with STEP files, for opening the parts in CAD. Each part is a solid made of flat faces: flat areas such as cut faces become a single face, curved surfaces stay as their triangles.
 
 If you need more plates than your slicer supports in one project (36 for Bambu and Orca, 9 for Prusa), you get one file per plate instead.
 

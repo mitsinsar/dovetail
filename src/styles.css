@@ -37,7 +37,8 @@ section.disabled { opacity: .4; pointer-events: none; }
 .slider em { font-style: normal; font-variant-numeric: tabular-nums; }
 .slider input { grid-column: 1 / -1; accent-color: var(--accent); }
 
-.actions { display: flex; gap: 6px; margin-top: 10px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.actions button.primary:first-child:nth-last-child(3) { flex-basis: 100%; } /* slicer export on its own row above the zips */
 .actions button { flex: 1; padding: 7px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
 .actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .actions button:disabled { opacity: .4; cursor: default; }

@@ -5,6 +5,7 @@ import { call } from './worker/client';
 import { sizeOf, type BBox, type IndexedMesh } from './core/mesh';
 import { planeFrom, type Part, type Plane, type Vec3 } from './core/ops';
 import { writeSTL } from './core/stl';
+import { writeSTEP } from './core/step';
 import { write3MF } from './core/threemf';
 import { fitOf, layoutOnPlate, type Fit } from './core/layout';
 import type { PackResult } from './core/pack';
@@ -35,7 +36,7 @@ const CONN_TYPES: { id: ConnectorType | 'none'; label: string }[] = [
 type Axis = 0 | 1 | 2;
 const AXES = ['X', 'Y', 'Z'] as const;
 
-interface Loaded { name: string; mesh: IndexedMesh; bbox: BBox; volume: number; triangles: number; scale: number; rawMax: number }
+interface Loaded { name: string; mesh: IndexedMesh; bbox: BBox; volume: number; triangles: number; scale: number; rawMax: number; format: 'stl' | 'step' }
 
 /** A cut plane as the user edits it: axis, absolute position (mm), two tilts (deg). */
 interface PlaneSpec { axis: Axis; pos: number; tiltA: number; tiltB: number }
@@ -53,6 +54,7 @@ const otherAxes = (a: Axis) => [0, 1, 2].filter((k) => k !== a) as [Axis, Axis];
 export default function App() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadCount, setLoadCount] = useState(0);
+  const [fileName, setFileName] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -116,7 +118,8 @@ export default function App() {
   }, []);
 
   const onFile = useCallback(async (file: File) => {
-    load(file.name.replace(/\.stl$/i, ''), await file.arrayBuffer());
+    setFileName(file.name);
+    load(file.name.replace(/\.(stl|step|stp)$/i, ''), await file.arrayBuffer());
   }, [load]);
 
   const doAutoSplit = async () => {
@@ -269,10 +272,13 @@ export default function App() {
     if (out.kind === 'zip' && slicer !== 'generic') setInfo(`${slicerInfo.label} supports up to ${slicerInfo.maxPlates} plates; exported one file per plate instead`);
   };
 
-  const exportZip = () => {
+  /** Every part and pin as its own file, zipped. */
+  const exportZip = (format: 'stl' | 'step') => {
     const files: Record<string, Uint8Array> = {};
-    for (const p of allExports()) files[`${p.name}.stl`] = new Uint8Array(writeSTL(p.mesh, p.name));
-    download(zipSync(files), `${loaded!.name}_parts.zip`, 'application/zip').then((note) => note && setInfo(note));
+    for (const p of allExports()) {
+      files[`${p.name}.${format}`] = format === 'stl' ? new Uint8Array(writeSTL(p.mesh, p.name)) : writeSTEP([p.mesh], p.name);
+    }
+    download(zipSync(files), `${loaded!.name}_${format}_parts.zip`, 'application/zip').then((note) => note && setInfo(note));
   };
 
   const modelSize = loaded ? sizeOf(loaded.bbox) : null;
@@ -293,8 +299,8 @@ export default function App() {
 
         <section>
           <label className="file">
-            <input type="file" accept=".stl" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
-            {loaded ? `↺ ${loaded.name}.stl` : 'Open or drop an STL'}
+            <input type="file" accept=".stl,.step,.stp" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+            {loaded ? `↺ ${fileName}` : 'Open or drop an STL or STEP'}
           </label>
           {loaded && modelSize && (
             <div className="meta">
@@ -303,7 +309,11 @@ export default function App() {
               <FitBadge fit={fitOf(modelSize, bed)} />
             </div>
           )}
-          {loaded && (
+          {loaded?.format === 'step' && (
+            <RealSize key={`${loadCount}-${loaded.scale}`} current={loaded.rawMax * loaded.scale}
+              onSet={(mm) => load(loaded.name, undefined, mm / loaded.rawMax)} />
+          )}
+          {loaded?.format === 'stl' && (
             <>
               <div className="seg units">
                 {UNITS.map((u) => (
@@ -492,7 +502,8 @@ export default function App() {
               <button className="primary" onClick={exportForChosenSlicer} disabled={!layout} title={slicerInfo.note}>
                 {layout ? `Export for ${slicerInfo.label.split(' / ')[0]}` : 'Packing…'}
               </button>
-              <button onClick={exportZip}>STL zip</button>
+              <button onClick={() => exportZip('stl')}>STL zip</button>
+              <button onClick={() => exportZip('step')} title="Each part as a STEP solid, for editing in CAD">STEP zip</button>
             </div>
             {layout && <p className="export-note">{slicerInfo.note}{layout.plates > slicerInfo.maxPlates ? ` — over ${slicerInfo.maxPlates} plates, so one file per plate` : ''}</p>}
           </section>
@@ -519,7 +530,7 @@ export default function App() {
             explode={explode} selected={hovered} pins={pins}
             marker={aConn && cutPlanes[aConn.plane] ? { at: aConn.at, normal: cutPlanes[aConn.plane].normal, radius: aConn.radius } : null} />
         ) : (
-          <div className="empty">Drop an STL anywhere</div>
+          <div className="empty">Drop an STL or STEP anywhere</div>
         )}
       </main>
     </div>

@@ -12,7 +12,7 @@ export type Request =
   | { type: 'autosplit'; bed: Vec3; margin: number; minPart: number; reserve: number };
 
 export type Response =
-  | { type: 'loaded'; mesh: IndexedMesh; bbox: BBox; volume: number; triangles: number; scale: number; rawMax: number }
+  | { type: 'loaded'; mesh: IndexedMesh; bbox: BBox; volume: number; triangles: number; scale: number; rawMax: number; format: 'stl' | 'step' }
   | { type: 'cut'; parts: Part[]; pins: Part[]; connectors: Connector[]; applied: string[]; skipped: number; ms: number }
   | { type: 'coupon'; parts: { name: string; mesh: IndexedMesh }[] }
   | { type: 'pack'; result: PackResult; ms: number }
