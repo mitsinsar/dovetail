@@ -4,7 +4,7 @@
 import type { CrossSection, Manifold, ManifoldToplevel, Mat4, SimplePolygon } from 'manifold-3d';
 import type { Plane, Vec3 } from './ops';
 import { containsPoint, type BBox, type IndexedMesh } from './mesh';
-import { planeSection, connectorKeepout, DOVETAIL_FLARE, type Connector, type ConnectorType, type FaceLink } from './connectors';
+import { planeSection, faceRegions, connectorKeepout, flareOf, type Connector, type ConnectorType, type FaceLink } from './connectors';
 
 export interface FaceLabel { plane: number; number: number; point: Vec3 }
 
@@ -52,36 +52,6 @@ function centroid(polys: SimplePolygon[]): [number, number] {
     }
   }
   return a ? [cx / (3 * a), cy / (3 * a)] : [0, 0];
-}
-
-/**
- * Pieces of a cut face once the other cuts are taken into account: the face is
- * split along each other plane's trace, so every piece belongs to one pair of parts.
- */
-function faceRegions(wasm: ManifoldToplevel, section: CrossSection, planes: Plane[], k: number, u: Vec3, v: Vec3): CrossSection[] {
-  let regions = section.decompose();
-  const pl = planes[k], BIG = 1e5;
-  planes.forEach((q, j) => {
-    // trace of plane q on plane k, in (u, v) coords: a x + b y = c
-    const a = dot(q.normal, u), b = dot(q.normal, v), len = Math.hypot(a, b);
-    if (j === k || len < 1e-6) return;
-    const c = (q.offset - dot(q.normal, pl.normal) * pl.offset) / len, na = a / len, nb = b / len;
-    const p0 = [na * c, nb * c], t = [-nb, na];
-    const half = (side: number) => wasm.CrossSection.ofPolygons([[
-      [p0[0] - t[0] * BIG, p0[1] - t[1] * BIG], [p0[0] + t[0] * BIG, p0[1] + t[1] * BIG],
-      [p0[0] + t[0] * BIG + side * na * BIG, p0[1] + t[1] * BIG + side * nb * BIG],
-      [p0[0] - t[0] * BIG + side * na * BIG, p0[1] - t[1] * BIG + side * nb * BIG],
-    ]], 'NonZero');
-    const halves = [half(1), half(-1)];
-    regions = regions.flatMap((r) => {
-      const out = halves.flatMap((h) => { const x = r.intersect(h); const parts = x.decompose(); x.delete(); return parts; })
-        .filter((x) => { if (x.isEmpty()) { x.delete(); return false; } return true; });
-      r.delete();
-      return out;
-    });
-    halves.forEach((h) => h.delete());
-  });
-  return regions;
 }
 
 /** Index of the body that has material at p (a tiny probe cube). */
@@ -196,7 +166,7 @@ export function faceLinks(parts: { mesh: IndexedMesh; bbox: BBox }[], planes: Pl
     const n = planes[c.plane]?.normal;
     if (!n) continue;
     // beside the slot, inside both parts (the tenon itself belongs to one side)
-    const across = cross(c.slide, n), half = c.radius + c.depth * DOVETAIL_FLARE + 1.5;
+    const across = cross(c.slide, n), half = c.radius + c.depth * flareOf(c) + 1.5;
     for (const s of [1, -1]) {
       const [a, b] = sides(c.plane, c.at.map((x, i) => x + across[i] * half * s) as Vec3, 1);
       const l = link(c.plane, a, b);

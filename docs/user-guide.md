@@ -62,7 +62,15 @@ The active plane is drawn in orange, the others in blue. Click a plane in the 3D
 
 ## 4. Connectors
 
-Pick **Peg**, **Dowel**, **Dovetail** or **None**. Connectors are placed on every cut face automatically and re-placed when you change the type. The drawing below the clearances shows the connector from the side, with its size and gap, and follows any connector you edit.
+Pick **Peg**, **Dowel**, **Dovetail** or **None**. Connectors are placed on every cut face automatically, so every pair of parts that touch gets joined, also where two cuts cross. They're placed again when you change the type or size.
+
+The sliders under the drawing set the size to aim for:
+
+- **Dovetail**: **Width** at the face, **Depth**, **Flare** (the angle of each side) and **Gap per side**
+- **Peg**: **Diameter**, **Length** and **Gap per side**
+- **Dowel**: **Diameter**, **Depth each side** and **Gap per side**
+
+Faces too small for that size get a smaller connector. A dovetail that doesn't fit at all becomes a peg. Wide faces get several dovetails side by side. The drawing shows the connector from the side and follows any connector you edit.
 
 **Number matching faces** (on by default) engraves the same number, 0.6 mm deep, into both sides of each cut face, placed clear of the connectors. The part list shows each part's numbers (#1, #2, …). With dovetails, the list also gives an order to slide the parts together in, or warns when dovetails on one part run different ways.
 
@@ -81,7 +89,7 @@ Clearance is **per side**: a 10 mm peg with 0.15 mm clearance goes into a 10.3 m
 Click a connector in the list to select it. A ring marks it in the 3D view. You can:
 
 - change its type
-- change its **Diameter** (pegs, dowels) or **Width** (dovetails) and **Depth**
+- change its **Diameter** (pegs, dowels) or **Width** and **Flare** (dovetails) and **Depth**
 - set a **Clearance override** just for this one
 - **Remove** it
 
@@ -89,7 +97,7 @@ Click a connector in the list to select it. A ring marks it in the 3D view. You 
 
 ### Test your clearance first
 
-Printers differ. Before printing a big model, click **Test coupon** to download a small strip with six holes or slots from 0.05 to 0.30 mm clearance, plus the matching key. Count the notches above the hole that fits the way you like and enter that value in the clearance box.
+Printers differ. Before printing a big model, click **Test coupon** to download a small strip with six holes or slots from 0.05 to 0.30 mm clearance, plus the matching key. Count the notches above the hole that fits the way you like and set **Gap per side** to that value.
 
 ## 5. Plates and export
 

@@ -12,7 +12,7 @@ const bed: [number, number, number] = [256, 256, 256];
 function run(name: string, solid: any, type: ConnectorType) {
   const r = autoSplit(solid, { bed, margin: 2, minPart: 20, reserve: protrusionReserve(type, 20) });
   const planes = r.cuts.map((c) => { const pt: [number, number, number] = [0, 0, 0]; pt[c.axis] = c.pos; return planeFrom(c.axis, 0, 0, pt); });
-  const { connectors } = placeConnectors(solid, planes, { type, clearance: DEFAULT_CLEARANCE, maxPerFace: 4, minPart: 20 });
+  const { connectors } = placeConnectors(w, solid, planes, { type, clearance: DEFAULT_CLEARANCE, maxPerFace: 4, minPart: 20 });
   const { bodies, pins } = applyConnectors(w, cutBodies(solid, planes), planes, connectors, DEFAULT_CLEARANCE);
   const meshes = [...toParts(bodies), ...toParts(pins, 'pin')].map((p) => p.mesh);
   const t0 = Date.now();

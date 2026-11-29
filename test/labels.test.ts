@@ -15,7 +15,7 @@ function split(type: ConnectorType | 'none', labels: boolean) {
   const solid = w.Manifold.cube([300, 60, 40]);
   const planes = [planeFrom(0, 0, 0, [100, 0, 0]), planeFrom(0, 0, 0, [200, 0, 0])];
   const settings = { type, clearance: DEFAULT_CLEARANCE, maxPerFace: 4, minPart: 20 };
-  const { connectors } = placeConnectors(solid, planes, settings);
+  const { connectors } = placeConnectors(w, solid, planes, settings);
   const applied = applyConnectors(w, cutBodies(solid, planes), planes, connectors, DEFAULT_CLEARANCE);
   const used = connectors.filter((c) => applied.used.has(c.id));
   const marks = labels ? engraveLabels(w, solid, applied.bodies, planes, used, DEFAULT_CLEARANCE) : [];

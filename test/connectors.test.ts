@@ -11,7 +11,7 @@ function run(name: string, solid: any, type: ConnectorType) {
   const t0 = Date.now();
   const r = autoSplit(solid, { bed, margin: 2, minPart: 20 });
   const planes = r.cuts.map((c) => { const pt: [number, number, number] = [0, 0, 0]; pt[c.axis] = c.pos; return planeFrom(c.axis, 0, 0, pt); });
-  const { connectors, skipped } = placeConnectors(solid, planes, { type, clearance: DEFAULT_CLEARANCE, maxPerFace: 4, minPart: 20 });
+  const { connectors, skipped } = placeConnectors(w, solid, planes, { type, clearance: DEFAULT_CLEARANCE, maxPerFace: 4, minPart: 20 });
   const bodies = cutBodies(solid, planes);
   const before = bodies.reduce((s, b) => s + b.volume(), 0);
   const { bodies: out, pins, used } = applyConnectors(w, bodies, planes, connectors, DEFAULT_CLEARANCE);

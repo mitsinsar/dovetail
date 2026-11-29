@@ -14,7 +14,7 @@ import { PRINTERS, SLICERS, CUSTOM_PRINTER, type SlicerId } from './core/printer
 import { exportForSlicer } from './core/slicers';
 import { assemblyOrder } from './core/assembly';
 import { estimate, addEstimates, fmtHours, MATERIALS, type Estimate, type Material, type PrintSettings } from './core/estimate';
-import { DEFAULT_CLEARANCE, COUPON_CLEARANCES, protrusionReserve, type Connector, type ConnectorSettings, type ConnectorType, type FaceLink } from './core/connectors';
+import { DEFAULT_CLEARANCE, DEFAULT_SIZES, DOVETAIL_ANGLE, COUPON_CLEARANCES, protrusionReserve, type Connector, type ConnectorSettings, type ConnectorSizes, type ConnectorType, type FaceLink } from './core/connectors';
 import { writeProject, readProject, isProjectFile, PROJECT_EXT, LEGACY_EXT } from './project';
 import { download } from './download';
 
@@ -67,7 +67,7 @@ function savedUnit(): Unit {
 
 /** Everything about the split that undo steps through. */
 interface Snapshot {
-  specs: PlaneSpec[]; connType: ConnectorType | 'none'; clearance: Record<ConnectorType, number>; labels: boolean;
+  specs: PlaneSpec[]; connType: ConnectorType | 'none'; clearance: Record<ConnectorType, number>; sizes: ConnectorSizes; labels: boolean;
   connectors: Connector[] | null; applied: Set<string>; parts: Part[] | null; pins: Part[]; cutPlanes: Plane[];
   links: FaceLink[]; layout: PackResult | null; poses: Poses;
 }
@@ -75,7 +75,7 @@ interface Snapshot {
 /** What a project file saves. */
 interface ProjectState {
   scale: number; bed: Vec3; printer: string; slicer: SlicerId; margin: number; minPart: number; gap: number;
-  specs: PlaneSpec[]; connType: ConnectorType | 'none'; clearance: Record<ConnectorType, number>; labels: boolean;
+  specs: PlaneSpec[]; connType: ConnectorType | 'none'; clearance: Record<ConnectorType, number>; sizes?: ConnectorSizes; labels: boolean;
   cornerCuts: boolean; connectors: Connector[] | null; cut: boolean; print: PrintSettings; poses: Poses;
 }
 
@@ -130,6 +130,7 @@ export default function App() {
 
   const [connType, setConnType] = useState<ConnectorType | 'none'>('peg');
   const [clearance, setClearance] = useState<Record<ConnectorType, number>>(DEFAULT_CLEARANCE);
+  const [sizes, setSizes] = useState<ConnectorSizes>(DEFAULT_SIZES);
   const [labels, setLabels] = useState(true);
   const [connectors, setConnectors] = useState<Connector[] | null>(null); // null = auto-place on next cut
   const [applied, setApplied] = useState<Set<string>>(new Set());
@@ -151,7 +152,7 @@ export default function App() {
   const past = useRef<Snapshot[]>([]), future = useRef<Snapshot[]>([]);
   const lastStep = useRef<{ key: string; at: number } | null>(null);
   const [, setHistoryTick] = useState(0);
-  const snapshot = (): Snapshot => ({ specs, connType, clearance, labels, connectors, applied, parts, pins, cutPlanes, links, layout, poses });
+  const snapshot = (): Snapshot => ({ specs, connType, clearance, sizes, labels, connectors, applied, parts, pins, cutPlanes, links, layout, poses });
   /** Record the state before an edit. Edits with the same `key` in quick succession (a drag) are one step. */
   const remember = (key?: string) => {
     const now = Date.now();
@@ -163,7 +164,7 @@ export default function App() {
   };
   const restore = (s: Snapshot) => {
     cutSeq.current++; window.clearTimeout(recutTimer.current); invalidatePack();
-    setSpecs(s.specs); setConnType(s.connType); setClearance(s.clearance); setLabels(s.labels);
+    setSpecs(s.specs); setConnType(s.connType); setClearance(s.clearance); setSizes(s.sizes); setLabels(s.labels);
     setConnectors(s.connectors); setApplied(s.applied); setParts(s.parts); setPins(s.pins); setCutPlanes(s.cutPlanes);
     setLinks(s.links); setLayout(s.layout); setPoses(s.poses); setActiveConn(null); setBusy(null);
     setActive((a) => (a !== null && a < s.specs.length ? a : null));
@@ -198,8 +199,8 @@ export default function App() {
     setSpecs(next); clearCut();
   };
 
-  const settingsFor = (type = connType, clr = clearance, mp = minPart): ConnectorSettings =>
-    ({ type, clearance: clr, maxPerFace: 4, minPart: mp });
+  const settingsFor = (type = connType, clr = clearance, mp = minPart, sz = sizes): ConnectorSettings =>
+    ({ type, clearance: clr, maxPerFace: 4, minPart: mp, sizes: sz });
 
   const load = useCallback(async (name: string, file?: ArrayBuffer, scale?: number): Promise<Loaded | null> => {
     setError(null); setInfo(null); setSpecs([]); setActive(null); setBusy('Loading…');
@@ -226,7 +227,7 @@ export default function App() {
 
   const doAutoSplit = async () => {
     setBusy(cornerCuts ? 'Finding cut positions and corner cuts…' : 'Finding cut positions…'); setError(null);
-    const res = await call<'autosplit'>({ type: 'autosplit', bed, margin, minPart, reserve: protrusionReserve(connType, minPart), cornerCuts });
+    const res = await call<'autosplit'>({ type: 'autosplit', bed, margin, minPart, reserve: protrusionReserve(connType, minPart, sizes), cornerCuts });
     setBusy(null);
     if (res.type === 'error') { setError(res.message); return; }
     const added = res.corners?.added ?? [];
@@ -331,6 +332,14 @@ export default function App() {
     if (parts) recutSoon(connectors, settingsFor(connType, next));
   };
 
+  /** New sizes to aim for: connectors are placed again, as a type change does. */
+  const changeSize = <T extends ConnectorType>(t: T, patch: Partial<ConnectorSizes[T]>, key: string) => {
+    remember(`size-${t}-${key}`);
+    const next = { ...sizes, [t]: { ...sizes[t], ...patch } };
+    setSizes(next); setActiveConn(null);
+    if (parts) recutSoon(null, settingsFor(connType, clearance, minPart, next));
+  };
+
   const changeLabels = (on: boolean) => {
     remember();
     setLabels(on);
@@ -355,11 +364,8 @@ export default function App() {
 
   const exportCoupon = async () => {
     const type = connType === 'none' ? 'peg' : connType;
-    const radii = (connectors ?? []).filter((c) => c.type === type).map((c) => c.radius).sort((a, b) => a - b);
-    const depths = (connectors ?? []).filter((c) => c.type === type).map((c) => c.depth).sort((a, b) => a - b);
-    const radius = radii.length ? radii[Math.floor(radii.length / 2)] : 4;
-    const depth = depths.length ? depths[Math.floor(depths.length / 2)] : 8;
-    const res = await call<'coupon'>({ type: 'coupon', connector: type, radius, depth });
+    const { radius, depth, angle } = sizeOf3(type, sizes);
+    const res = await call<'coupon'>({ type: 'coupon', connector: type, radius, depth, angle });
     if (res.type === 'error') { setError(res.message); return; }
     const placed = layoutOnPlate(res.parts.map((p) => p.mesh), bed);
     const note = await download(write3MF(placed.map((mesh, i) => ({ name: res.parts[i].name, mesh }))), `coupon_${type}.3mf`, 'model/3mf');
@@ -443,7 +449,7 @@ export default function App() {
   const saveProject = () => {
     if (!loaded || !source.current) return;
     const state: ProjectState = {
-      scale: loaded.scale, bed, printer: printerId, slicer, margin, minPart, gap, specs, connType, clearance, labels, cornerCuts,
+      scale: loaded.scale, bed, printer: printerId, slicer, margin, minPart, gap, specs, connType, clearance, sizes, labels, cornerCuts,
       connectors: parts ? connectors : null, cut: !!parts, print, poses,
     };
     download(writeProject<ProjectState>({ name: loaded.name, fileName: source.current.fileName, model: source.current.bytes, state }),
@@ -462,13 +468,14 @@ export default function App() {
     if (s.print) setPrint(s.print);
     if (s.cornerCuts !== undefined) setCornerCuts(s.cornerCuts);
     const type = s.connType ?? connType, clr = s.clearance ?? clearance, withLabels = s.labels ?? labels;
-    setConnType(type); setClearance(clr); setLabels(withLabels);
+    const sz = s.sizes ? { ...DEFAULT_SIZES, ...s.sizes } : sizes;
+    setConnType(type); setClearance(clr); setSizes(sz); setLabels(withLabels);
     const next = await openModel(p.name, p.fileName, p.model, s.scale);
     if (!next) return;
     const specsIn = (s.specs ?? []).map((x) => ({ axis: x.axis, pos: x.pos, tiltA: x.tiltA ?? 0, tiltB: x.tiltB ?? 0, corner: x.corner }));
     setSpecs(specsIn);
     setInfo(`Opened ${p.name}${PROJECT_EXT}`);
-    if (specsIn.length && (s.cut ?? true)) doCut(specsIn, s.connectors ?? null, settingsFor(type, clr, s.minPart ?? minPart), withLabels, s.poses ?? []);
+    if (specsIn.length && (s.cut ?? true)) doCut(specsIn, s.connectors ?? null, settingsFor(type, clr, s.minPart ?? minPart, sz), withLabels, s.poses ?? []);
   };
 
   const openSample = async () => {
@@ -497,17 +504,10 @@ export default function App() {
 
   // the connector the drawing shows: the one being edited, else a typical one of the chosen type
   const preview = useMemo(() => {
-    if (aConn) return { type: aConn.type, radius: aConn.radius, depth: aConn.depth, clearance: aConn.clearance ?? clearance[aConn.type] };
+    if (aConn) return { type: aConn.type, radius: aConn.radius, depth: aConn.depth, angle: aConn.angle ?? DOVETAIL_ANGLE, clearance: aConn.clearance ?? clearance[aConn.type] };
     if (connType === 'none') return null;
-    const same = (connectors ?? []).filter((c) => c.type === connType);
-    const mid = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
-    return {
-      type: connType,
-      radius: same.length ? mid(same.map((c) => c.radius)) : connType === 'dovetail' ? 3 : 4,
-      depth: same.length ? mid(same.map((c) => c.depth)) : 8,
-      clearance: clearance[connType],
-    };
-  }, [aConn, connType, connectors, clearance]);
+    return { type: connType, ...sizeOf3(connType, sizes), clearance: clearance[connType] };
+  }, [aConn, connType, sizes, clearance]);
 
   return (
     <div className="app"
@@ -653,14 +653,27 @@ export default function App() {
               <button key={t.id} className={connType === t.id ? 'on' : ''} onClick={() => changeConnType(t.id)}>{t.label}</button>
             ))}
           </div>
-          <div className="clr">
-            <span>Clearance per side</span>
-            {(['peg', 'dowel', 'dovetail'] as ConnectorType[]).map((t) => (
-              <LengthInput key={t} label={t} mm={clearance[t]} unit={unit} extraDp={2} className={connType === t ? 'hl' : ''}
-                onChange={(mm) => changeClearance(t, mm)} />
-            ))}
-          </div>
           {preview && <JoinPreview {...preview} len={(mm) => (mm < 1 ? small(mm) : len(mm))} />}
+          {connType !== 'none' && (
+            <div className="sizes">
+              {connType === 'dovetail' ? (<>
+                <Slider label="Width" value={sizes.dovetail.width} min={4} max={30} step={0.5} display={len(sizes.dovetail.width)}
+                  onChange={(v) => changeSize('dovetail', { width: v }, 'w')} />
+                <Slider label="Depth" value={sizes.dovetail.depth} min={2} max={20} step={0.5} display={len(sizes.dovetail.depth)}
+                  onChange={(v) => changeSize('dovetail', { depth: v }, 'd')} />
+                <Slider label="Flare" value={sizes.dovetail.angle} min={0} max={30} step={1} display={`${sizes.dovetail.angle}°`}
+                  onChange={(v) => changeSize('dovetail', { angle: v }, 'a')} />
+              </>) : (<>
+                <Slider label="Diameter" value={sizes[connType].diameter} min={2} max={16} step={0.5} display={len(sizes[connType].diameter)}
+                  onChange={(v) => changeSize(connType, { diameter: v }, 'dia')} />
+                <Slider label={connType === 'dowel' ? 'Depth each side' : 'Length'} value={sizes[connType].depth} min={3} max={25} step={0.5}
+                  display={len(sizes[connType].depth)} onChange={(v) => changeSize(connType, { depth: v }, 'd')} />
+              </>)}
+              <Slider label="Gap per side" value={clearance[connType]} min={0} max={0.8} step={0.05} display={small(clearance[connType])}
+                onChange={(v) => changeClearance(connType, v)} />
+              <p className="note">Faces too small for this size get smaller {connType === 'dovetail' ? 'dovetails, or pegs' : `${connType}s`}.</p>
+            </div>
+          )}
           <label className="check">
             <input type="checkbox" checked={labels} onChange={(e) => changeLabels(e.target.checked)} />
             <span>Number matching faces <em>(engraved, so you know what goes where)</em></span>
@@ -675,7 +688,7 @@ export default function App() {
                 <li key={c.id} className={`${activeConn === c.id ? 'sel' : ''} ${applied.has(c.id) ? '' : 'unused'}`}
                   onClick={() => setActiveConn(activeConn === c.id ? null : c.id)}>
                   <b>{i + 1}</b>
-                  <span>{connLabel(c)} · {c.type} ⌀{len(c.radius * 2)} × {len(c.depth)}
+                  <span>{connLabel(c)} · {c.type} {c.type === 'dovetail' ? `${len(c.radius * 2)} wide` : `⌀${len(c.radius * 2)}`} × {len(c.depth)}
                     {c.clearance !== undefined ? ` · ${small(c.clearance)}` : ''}{applied.has(c.id) ? '' : ' · not applied'}</span>
                 </li>
               ))}
@@ -693,6 +706,10 @@ export default function App() {
                 display={len(aConn.radius * 2)} onChange={(v) => updateConn(aConn.id, { radius: v / 2 }, 'radius')} />
               <Slider label="Depth" value={aConn.depth} min={2} max={30} step={0.5}
                 display={len(aConn.depth)} onChange={(v) => updateConn(aConn.id, { depth: v }, 'depth')} />
+              {aConn.type === 'dovetail' && (
+                <Slider label="Flare" value={aConn.angle ?? DOVETAIL_ANGLE} min={0} max={30} step={1}
+                  display={`${aConn.angle ?? DOVETAIL_ANGLE}°`} onChange={(v) => updateConn(aConn.id, { angle: v }, 'angle')} />
+              )}
               <LengthInput label="Clearance override" mm={aConn.clearance ?? clearance[aConn.type]} unit={unit} extraDp={2} className="override" suffix={unit.label}
                 onChange={(mm) => updateConn(aConn.id, { clearance: mm }, 'clearance')} />
               <button className="link danger" onClick={() => removeConn(aConn.id)}>Remove connector</button>
@@ -809,6 +826,12 @@ export default function App() {
       </main>
     </div>
   );
+}
+
+/** The connector size auto-placement aims for, as radius / depth / flare. */
+function sizeOf3(type: ConnectorType, sz: ConnectorSizes) {
+  if (type === 'dovetail') return { radius: sz.dovetail.width / 2, depth: sz.dovetail.depth, angle: sz.dovetail.angle };
+  return { radius: sz[type].diameter / 2, depth: sz[type].depth, angle: DOVETAIL_ANGLE };
 }
 
 function Slider({ label, value, min, max, step, display, onChange }:

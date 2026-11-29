@@ -36,7 +36,7 @@ Big prints don't fit on a 256 mm bed, let alone a 180 mm one. Splitting them in 
 | **Smart auto-split** | Fits any bed. Cuts slide to small cross-sections and away from feature edges, so you don't get slivers. [How it works →](docs/how-it-works.md#auto-split) |
 | **Manual planes** | Add planes on X, Y or Z, drag them in the 3D view or move them with the slider, and tilt them up to ±60° on two axes. |
 | **Corner cuts** | Frames and U shapes leave L-shaped corner parts that hog a plate each. Auto-split adds a cut just inside the rail when that saves plates. |
-| **Connectors** | Pegs, dowels (with loose pins) or sliding dovetails, placed automatically on every face. Change the type, size, depth or clearance of any single connector. A side-view drawing shows the shape as you change it. |
+| **Connectors** | Pegs, dowels (with loose pins) or sliding dovetails, placed automatically so every pair of touching parts is joined. Set the width, depth, flare and gap with sliders, or change any single connector. A side-view drawing shows the shape as you change it. |
 | **Numbered faces** | Matching numbers are engraved into both sides of every cut face, so you know which parts go together. With dovetails you also get the order to slide them in. |
 | **Tolerance test coupon** | A small print with six clearances (0.05–0.30 mm) so you can dial in the fit before printing the big parts. |
 | **Print orientation** | Every part is laid on its best flat face: most bed contact, least overhang, lowest height. Parts that need supports are flagged, and ↻ turns any part onto another face. |

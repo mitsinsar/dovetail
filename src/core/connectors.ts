@@ -14,18 +14,36 @@ export interface Connector {
   slide: Vec3; // dovetail slide direction (unit, in plane); unused otherwise
   length: number; // dovetail tenon length along `slide`
   clearance?: number; // per-connector override (mm per side)
+  angle?: number; // dovetail flare of each side, degrees (default 15)
 }
+
+/** Sizes auto-placement aims for; faces too small for them get smaller ones. */
+export interface ConnectorSizes {
+  peg: { diameter: number; depth: number };
+  dowel: { diameter: number; depth: number }; // depth into each side
+  dovetail: { width: number; depth: number; angle: number }; // width at the face, flare in degrees
+}
+
+export const DEFAULT_SIZES: ConnectorSizes = {
+  peg: { diameter: 8, depth: 8 },
+  dowel: { diameter: 6, depth: 10 },
+  dovetail: { width: 10, depth: 8, angle: 15 },
+};
 
 export interface ConnectorSettings {
   type: ConnectorType | 'none';
   clearance: Record<ConnectorType, number>; // mm per side
   maxPerFace: number;
   minPart: number;
+  sizes?: ConnectorSizes; // DEFAULT_SIZES when left out
 }
 
 export const DEFAULT_CLEARANCE: Record<ConnectorType, number> = { peg: 0.15, dowel: 0.1, dovetail: 0.25 };
 const WALL = 1.2; // min material around a hole
-export const DOVETAIL_FLARE = Math.tan((15 * Math.PI) / 180);
+export const DOVETAIL_ANGLE = 15;
+/** Sideways growth of a dovetail per mm of depth. */
+export const flareOf = (c: { angle?: number }) => Math.tan(((c.angle ?? DOVETAIL_ANGLE) * Math.PI) / 180);
+const DOVE_WALL = 1.6; // mm of face kept each side of a dovetail slot
 
 // ---------- small vector helpers ----------
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -125,28 +143,72 @@ export function planeSection(solid: Manifold, plane: Plane) {
   return { cs, u, v, n, origin };
 }
 
+/**
+ * Pieces of a cut face once the other cuts are taken into account: the face is
+ * split along each other plane's trace, so every piece belongs to one pair of parts.
+ */
+export function faceRegions(wasm: ManifoldToplevel, section: CrossSection, planes: Plane[], k: number, u: Vec3, v: Vec3): CrossSection[] {
+  let regions = section.decompose();
+  const pl = planes[k], BIG = 1e5;
+  planes.forEach((q, j) => {
+    // trace of plane q on plane k, in (u, v) coords: a x + b y = c
+    const a = dot(q.normal, u), b = dot(q.normal, v), len = Math.hypot(a, b);
+    if (j === k || len < 1e-6) return;
+    const c = (q.offset - dot(q.normal, pl.normal) * pl.offset) / len, na = a / len, nb = b / len;
+    const p0 = [na * c, nb * c], t = [-nb, na];
+    const half = (side: number) => wasm.CrossSection.ofPolygons([[
+      [p0[0] - t[0] * BIG, p0[1] - t[1] * BIG], [p0[0] + t[0] * BIG, p0[1] + t[1] * BIG],
+      [p0[0] + t[0] * BIG + side * na * BIG, p0[1] + t[1] * BIG + side * nb * BIG],
+      [p0[0] - t[0] * BIG + side * na * BIG, p0[1] - t[1] * BIG + side * nb * BIG],
+    ]], 'NonZero');
+    const halves = [half(1), half(-1)];
+    regions = regions.flatMap((r) => {
+      const out = halves.flatMap((h) => { const x = r.intersect(h); const parts = x.decompose(); x.delete(); return parts; })
+        .filter((x) => { if (x.isEmpty()) { x.delete(); return false; } return true; });
+      r.delete();
+      return out;
+    });
+    halves.forEach((h) => h.delete());
+  });
+  return regions;
+}
+
 // ---------- auto placement ----------
-export function placeConnectors(solid: Manifold, planes: Plane[], s: ConnectorSettings): { connectors: Connector[]; skipped: number } {
+/**
+ * Connectors for every piece of every cut face (see faceRegions), so each pair
+ * of parts that touch gets joined. Dovetails go where the face is wide enough,
+ * shrunk to fit if need be; pieces too small for one get pegs instead.
+ */
+export function placeConnectors(wasm: ManifoldToplevel, solid: Manifold, planes: Plane[], s: ConnectorSettings): { connectors: Connector[]; skipped: number } {
   const out: Connector[] = [];
   let skipped = 0;
   if (s.type === 'none') return { connectors: out, skipped };
+  const sizes = s.sizes ?? DEFAULT_SIZES;
+  const taken: Box[] = []; // space claimed by connectors so far: a dovetail must not cross another near a corner
   planes.forEach((plane, pi) => {
     const { cs, u, v, n, origin } = planeSection(solid, plane);
     const to3 = (x: number, y: number) => add(origin, add(mul(u, x), mul(v, y)));
-    for (const region of cs.decompose()) {
+    for (const region of faceRegions(wasm, cs, planes, pi, u, v)) {
       if (region.area() < 4) { region.delete(); continue; }
       const t = maxInset(region);
       const polys = region.toPolygons();
-      const depthCap = connectorDepthCap(s.minPart);
 
-      if (s.type === 'dovetail' && region.numContour() === 1) {
-        const dt = placeDovetail(region, polys, t, u, v, n, to3, depthCap);
-        if (dt) { out.push({ ...dt, id: `${pi}-${out.length}`, plane: pi }); region.delete(); continue; }
+      if (s.type === 'dovetail') {
+        const dts = placeDovetails(polys, u, v, n, to3, {
+          ...sizes.dovetail, depth: Math.min(sizes.dovetail.depth, depthCap(s.minPart)), clearance: s.clearance.dovetail, max: s.maxPerFace,
+        }, taken);
+        if (dts.length) {
+          for (const dt of dts) {
+            const c: Connector = { ...dt, id: `${pi}-${out.length}`, plane: pi };
+            out.push(c); taken.push(connectorBox(c, n, s.clearance.dovetail));
+          }
+          region.delete(); continue;
+        }
         // otherwise fall through to a peg
       }
       const type: ConnectorType = s.type === 'dowel' ? 'dowel' : 'peg';
-      const clr = s.clearance[type];
-      const r = Math.min(5, (t - WALL - clr) * 0.55);
+      const clr = s.clearance[type], want = sizes[type];
+      const r = Math.min(want.diameter / 2, (t - WALL - clr) * 0.8);
       if (r < 1.2) { skipped++; region.delete(); continue; }
       const inset = region.offset(-(r + clr + WALL));
       if (inset.isEmpty()) { skipped++; inset.delete(); region.delete(); continue; }
@@ -154,15 +216,15 @@ export function placeConnectors(solid: Manifold, planes: Plane[], s: ConnectorSe
       const b = inset.bounds();
       const long = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]);
       const k = Math.max(1, Math.min(s.maxPerFace, 1 + Math.floor(long / (r * 7))));
+      // a smaller peg than asked for gets proportionally shorter
+      const depth = Math.max(3, Math.min(depthCap(s.minPart), want.depth * (r / (want.diameter / 2))));
       // seed at the deepest point of the region so a single connector sits in the thickest spot
       const deep = region.offset(-t * 0.9);
       const seed = deep.isEmpty() ? centroid(ip) : centroid(deep.toPolygons());
       deep.delete();
       for (const [x, y] of spreadPoints(ip, k, r * 4, seed)) {
-        out.push({
-          id: `${pi}-${out.length}`, plane: pi, type, at: to3(x, y), radius: round(r),
-          depth: round(Math.min(depthCap, Math.max(4, r * 2.2))), slide: u, length: 0,
-        });
+        const c: Connector = { id: `${pi}-${out.length}`, plane: pi, type, at: to3(x, y), radius: round(r), depth: round(depth), slide: u, length: 0 };
+        out.push(c); taken.push(connectorBox(c, n, clr));
       }
       inset.delete();
       region.delete();
@@ -172,30 +234,193 @@ export function placeConnectors(solid: Manifold, planes: Plane[], s: ConnectorSe
   return { connectors: out, skipped };
 }
 
-function placeDovetail(region: CrossSection, polys: SimplePolygon[], t: number, u: Vec3, v: Vec3, n: Vec3,
-  to3: (x: number, y: number) => Vec3, depthCap: number) {
-  const b = region.bounds();
-  const ex = b.max[0] - b.min[0], ey = b.max[1] - b.min[1];
-  // slide vertically when Z lies in the plane (prints and assembles naturally), else along the short side
-  const zIn = Math.abs(n[2]) < 0.15;
-  const slideAlongU = zIn ? Math.abs(u[2]) > Math.abs(v[2]) : ex < ey;
-  const across = slideAlongU ? ey : ex; // width available perpendicular to the slide
-  const w = Math.min(16, Math.max(3, across * 0.3)); // narrow width at the face
-  const depth = Math.min(depthCap, Math.max(3, w * 0.6), t * 1.5);
-  if (w + 2 * depth * DOVETAIL_FLARE + 2 * WALL > across) return null;
-  const [cx, cy] = centroid(polys);
-  return {
-    type: 'dovetail' as const, at: to3(cx, cy), radius: round(w / 2), depth: round(depth),
-    slide: slideAlongU ? u : v, length: round((slideAlongU ? ex : ey) + 2),
-  };
+type Pt = [number, number];
+interface Box { min: Vec3; max: Vec3 }
+
+/** How far a dovetail slot runs past its tenon, so it opens out of a part that flares out below the face. */
+const slotOverrun = (depth: number) => 2 * depth + 4;
+
+/** World box around everything a connector cuts or adds (slot, hole, tenon, peg). */
+function connectorBox(c: Connector, n: Vec3, clr: number): Box {
+  const pts: Vec3[] = [];
+  if (c.type === 'dovetail') {
+    const across = norm(cross(c.slide, n)), half = c.radius + c.depth * flareOf(c) + clr, l = (c.length + slotOverrun(c.depth)) / 2;
+    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const e of [-1, 1]) {
+      pts.push(add(c.at, add(add(mul(c.slide, a * l), mul(across, b * half)), mul(n, e * (c.depth + clr)))));
+    }
+  } else {
+    const [u, v] = planeBasis(n), r = c.radius + clr;
+    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const e of [-1, 1]) {
+      pts.push(add(c.at, add(add(mul(u, a * r), mul(v, b * r)), mul(n, e * (c.depth + clr)))));
+    }
+  }
+  return { min: [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))) as Vec3, max: [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k]))) as Vec3 };
+}
+const boxesMeet = (a: Box, b: Box) => [0, 1, 2].every((k) => a.min[k] < b.max[k] && b.min[k] < a.max[k]);
+interface DoveWant { width: number; depth: number; angle: number; clearance: number; max: number }
+interface DoveSpot { o: number; p: number; q: number; scale: number; half: number }
+
+/** Where the line across = o runs through material, as [from, to] intervals along the slide. */
+function chords(edges: [Pt, Pt][], o: number): [number, number][] {
+  const xs: number[] = [];
+  for (const [a, b] of edges) {
+    if ((a[1] > o) !== (b[1] > o)) xs.push(a[0] + ((o - a[1]) * (b[0] - a[0])) / (b[1] - a[1]));
+  }
+  xs.sort((x, y) => x - y);
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < xs.length; i += 2) out.push([xs[i], xs[i + 1]]);
+  return out;
 }
 
-/** Longest a connector may reach into a part; auto-split reserves room for it. */
-export const connectorDepthCap = (minPart: number) => Math.max(3, minPart * 0.45);
+/** True if no face edge enters the box [p, q] × [o - h, o + h] (along × across), i.e. the box is all material. */
+function clear(edges: [Pt, Pt][], p: number, q: number, o: number, h: number) {
+  const x0 = p, x1 = q, y0 = o - h, y1 = o + h;
+  for (const [a, b] of edges) {
+    // Liang–Barsky: does the segment have a piece of positive length strictly inside the box?
+    let t0 = 0, t1 = 1;
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const tests: [number, number][] = [[-dx, a[0] - x0], [dx, x1 - a[0]], [-dy, a[1] - y0], [dy, y1 - a[1]]];
+    let out = false;
+    for (const [pp, qq] of tests) {
+      if (Math.abs(pp) < 1e-12) { if (qq <= 1e-6) { out = true; break; } continue; }
+      const r = qq / pp;
+      if (pp < 0) t0 = Math.max(t0, r); else t1 = Math.min(t1, r);
+      if (t0 >= t1) { out = true; break; }
+    }
+    if (!out && (t1 - t0) * Math.hypot(dx, dy) > 1e-3) return false;
+  }
+  return true;
+}
+
+/** Spots on one slide direction, best first: (across offset, chord along the slide, size). */
+function doveSpots(polys: SimplePolygon[], s: Pt, w: DoveWant): DoveSpot[] {
+  const a: Pt = [-s[1], s[0]];
+  const edges: [Pt, Pt][] = [];
+  let lo = Infinity, hi = -Infinity;
+  for (const poly of polys) {
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const P = (q: Pt): Pt => [q[0] * s[0] + q[1] * s[1], q[0] * a[0] + q[1] * a[1]];
+      const e: [Pt, Pt] = [P(poly[j] as Pt), P(poly[i] as Pt)];
+      edges.push(e);
+      lo = Math.min(lo, e[0][1]); hi = Math.max(hi, e[0][1]);
+    }
+  }
+  const flare = Math.tan((w.angle * Math.PI) / 180);
+  const halfAt = (scale: number) => (w.width * scale) / 2 + w.depth * scale * flare + w.clearance + DOVE_WALL;
+  const spots: DoveSpot[] = [];
+  const steps = Math.min(80, Math.max(8, Math.ceil(hi - lo)));
+  for (let i = 1; i < steps; i++) {
+    const o = lo + ((hi - lo) * i) / steps;
+    for (const [p, q] of chords(edges, o)) {
+      if (q - p < 2) continue;
+      const end = Math.min(0.5, (q - p) * 0.1); // let slanted ends of the chord poke out a little
+      const fits = (scale: number) => clear(edges, p + end, q - end, o, halfAt(scale));
+      let scale = 1;
+      if (!fits(1)) {
+        // biggest size that fits, to within 2 %, but no smaller than 2 mm deep and wide
+        let lo = Math.max(2 / w.depth, 2 / w.width), hi = 1;
+        if (lo >= 1 || !fits(lo)) continue;
+        while (hi - lo > 0.02) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+        scale = lo;
+      }
+      spots.push({ o, p, q, scale, half: halfAt(scale) });
+    }
+  }
+  return spots;
+}
+
+/** Pick up to `max` spread-out, non-overlapping spots, biggest and most central first. */
+function pickSpots(spots: DoveSpot[], max: number, centre: Pt): DoveSpot[] {
+  if (!spots.length) return [];
+  const best = Math.max(...spots.map((x) => x.scale));
+  const good = spots.filter((x) => x.scale >= best * 0.8);
+  const mid = (x: DoveSpot): Pt => [(x.p + x.q) / 2, x.o];
+  const d = (x: DoveSpot, y: Pt) => Math.hypot(mid(x)[0] - y[0], mid(x)[1] - y[1]);
+  const chosen: DoveSpot[] = [good.filter((x) => x.scale >= best * 0.95).reduce((m, x) => (d(x, centre) < d(m, centre) ? x : m))];
+  const overlaps = (x: DoveSpot, y: DoveSpot) => x.p < y.q && y.p < x.q && Math.abs(x.o - y.o) < x.half + y.half;
+  // how many fit: one per ~6 tenon widths across the face
+  const span = Math.max(...good.map((x) => x.o)) - Math.min(...good.map((x) => x.o));
+  const want = Math.max(1, Math.min(max, 1 + Math.floor(span / (chosen[0].half * 6))));
+  while (chosen.length < want) {
+    let pick: DoveSpot | null = null, far = -1;
+    for (const x of good) {
+      if (chosen.some((c) => overlaps(x, c))) continue;
+      const m = Math.min(...chosen.map((c) => d(x, mid(c))));
+      if (m > far) { far = m; pick = x; }
+    }
+    if (!pick || far < chosen[0].half * 4) break;
+    chosen.push(pick);
+  }
+  return chosen;
+}
+
+/**
+ * Dovetails on one face piece. The slide runs vertically when Z lies in the
+ * plane (prints and assembles naturally), else along whichever principal axis
+ * holds bigger joints. Each tenon runs the full chord of the face it sits on.
+ */
+function placeDovetails(polys: SimplePolygon[], u: Vec3, v: Vec3, n: Vec3, to3: (x: number, y: number) => Vec3, w: DoveWant, taken: Box[]) {
+  const [cx, cy] = centroid(polys);
+  // candidate slides, preferred first: vertical when Z lies in the plane (prints and assembles naturally),
+  // else the face's short then long principal axis; the plane's own axes as fallbacks for L- and ring-shaped faces
+  const dirs: Pt[] = [];
+  if (Math.abs(n[2]) < 0.15) {
+    const up: Pt = norm2([u[2], v[2]]);
+    dirs.push(up, [-up[1], up[0]]);
+  } else {
+    const m = moments(polys);
+    const major = 0.5 * Math.atan2(2 * m.sxy, m.sxx - m.syy);
+    dirs.push([Math.cos(major + Math.PI / 2), Math.sin(major + Math.PI / 2)], [Math.cos(major), Math.sin(major)]);
+  }
+  for (const d of [[1, 0], [0, 1]] as Pt[]) if (dirs.every((e) => Math.abs(e[0] * d[0] + e[1] * d[1]) < 0.985)) dirs.push(d);
+  const options = dirs.map((s) => {
+    const a: Pt = [-s[1], s[0]];
+    const s3 = norm(add(mul(u, s[0]), mul(v, s[1])));
+    const make = (x: DoveSpot) => {
+      const m = (x.p + x.q) / 2;
+      return {
+        type: 'dovetail' as const, at: to3(s[0] * m + a[0] * x.o, s[1] * m + a[1] * x.o),
+        radius: round((w.width * x.scale) / 2), depth: round(w.depth * x.scale), angle: w.angle,
+        slide: s3, length: round(x.q - x.p + 2),
+      };
+    };
+    // drop spots that would run into a connector already placed on another face
+    const free = doveSpots(polys, s, w).filter((x) => {
+      const b = connectorBox({ ...make(x), id: '', plane: 0 }, n, w.clearance);
+      return !taken.some((t) => boxesMeet(t, b));
+    });
+    const picked = pickSpots(free, w.max, [cx * s[0] + cy * s[1], cx * a[0] + cy * a[1]]);
+    return { picked: picked.map(make), score: picked.reduce((t, x) => t + x.scale, 0) };
+  });
+  // the first direction wins unless another holds clearly more
+  return options.reduce((best, o, i) => (o.score > best.score * (i ? 1.3 : 1) ? o : best), options[0]).picked;
+}
+
+const norm2 = (p: Pt): Pt => { const l = Math.hypot(p[0], p[1]) || 1; return [p[0] / l, p[1] / l]; };
+
+/** Area, centroid and central second moments of a polygon set (holes wind the other way). */
+function moments(polys: SimplePolygon[]) {
+  let A = 0, cx = 0, cy = 0, xx = 0, yy = 0, xy = 0;
+  for (const poly of polys) {
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [x0, y0] = poly[j], [x1, y1] = poly[i];
+      const c = x0 * y1 - x1 * y0;
+      A += c / 2; cx += ((x0 + x1) * c) / 6; cy += ((y0 + y1) * c) / 6;
+      xx += ((x0 * x0 + x0 * x1 + x1 * x1) * c) / 12;
+      yy += ((y0 * y0 + y0 * y1 + y1 * y1) * c) / 12;
+      xy += ((x0 * y1 + 2 * x0 * y0 + 2 * x1 * y1 + x1 * y0) * c) / 24;
+    }
+  }
+  cx /= A; cy /= A;
+  return { A, cx, cy, sxx: xx - A * cx * cx, syy: yy - A * cy * cy, sxy: xy - A * cx * cy };
+}
+
+/** Longest a connector may reach into a part, so it never comes out the far side of a thin one. */
+const depthCap = (minPart: number) => Math.max(3, minPart * 0.8);
 
 /** Room auto-split should leave per segment so protruding connectors still fit the bed. */
-export function protrusionReserve(type: ConnectorType | 'none', minPart: number) {
-  return type === 'peg' || type === 'dovetail' ? 2 * connectorDepthCap(minPart) : 0;
+export function protrusionReserve(type: ConnectorType | 'none', minPart: number, sizes = DEFAULT_SIZES) {
+  return type === 'peg' || type === 'dovetail' ? 2 * Math.min(depthCap(minPart), sizes[type].depth) : 0;
 }
 
 const round = (x: number) => Math.round(x * 100) / 100;
@@ -205,7 +430,7 @@ export interface Keepout { c: Vec3; r: number; across?: Vec3 }
 
 /** The part of the face a connector takes up, plus 1 mm. */
 export function connectorKeepout(c: Connector, n: Vec3, clr: number): Keepout {
-  if (c.type === 'dovetail') return { c: c.at, r: c.radius + c.depth * DOVETAIL_FLARE + clr + 1, across: norm(cross(c.slide, n)) };
+  if (c.type === 'dovetail') return { c: c.at, r: c.radius + c.depth * flareOf(c) + clr + 1, across: norm(cross(c.slide, n)) };
   return { c: c.at, r: c.radius + clr + (c.type === 'peg' ? 0 : WALL) + 1 };
 }
 
@@ -269,7 +494,7 @@ export function applyConnectors(wasm: ManifoldToplevel, bodies: Manifold[], plan
     } else {
       // trapezoid in (across, depth) space, extruded along the slide direction
       const across = norm(cross(c.slide, n)); // in-plane, perpendicular to slide
-      const w = c.radius, d = c.depth, f = d * DOVETAIL_FLARE;
+      const w = c.radius, d = c.depth, f = d * flareOf(c);
       const tri = CrossSection.ofPolygons([[[-w, -0.05], [w, -0.05], [w + f, d], [-w - f, d]]]);
       const slotCs = tri.offset(clr, 'Miter');
       const place = frame(across, mul(n, -1), c.slide, c.at); // y goes into B, z along the slide
@@ -277,7 +502,9 @@ export function applyConnectors(wasm: ManifoldToplevel, bodies: Manifold[], plan
       const len = c.length > 0 ? c.length : 2000;
       const tenonRaw = Manifold.extrude(tri, len, 0, 0, [1, 1], true).transform(place);
       const tenon = tenonRaw.intersect(B); // only where B has material
-      const slot = Manifold.extrude(slotCs, len + 40, 0, 0, [1, 1], true).transform(place);
+      // the slot runs past the tenon far enough to open out of B where B flares out below the face,
+      // but not so far that it cuts into the next wall along the line
+      const slot = Manifold.extrude(slotCs, len + slotOverrun(d), 0, 0, [1, 1], true).transform(place);
       bodies[ia] = A.add(tenon);
       bodies[ib] = B.subtract(slot);
       tri.delete(); slotCs.delete(); tenonRaw.delete(); tenon.delete(); slot.delete();
@@ -295,11 +522,12 @@ export const COUPON_CLEARANCES = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
  * One strip with a hole/slot per clearance (notches on the front edge count
  * 1..N), plus the matching key: a peg tab, a pin, or a dovetail tab.
  */
-export function makeCoupon(wasm: ManifoldToplevel, type: ConnectorType, radius = 4, depth = 8): { name: string; solid: Manifold }[] {
+export function makeCoupon(wasm: ManifoldToplevel, type: ConnectorType, radius = 4, depth = 8, angle = DOVETAIL_ANGLE): { name: string; solid: Manifold }[] {
   const { Manifold, CrossSection } = wasm;
+  const flare = flareOf({ angle });
   const seg = 48;
   const n = COUPON_CLEARANCES.length;
-  const pitch = type === 'dovetail' ? radius * 2 + depth * DOVETAIL_FLARE * 2 + 8 : radius * 2 + 7;
+  const pitch = type === 'dovetail' ? radius * 2 + depth * flare * 2 + 8 : radius * 2 + 7;
   const width = type === 'dovetail' ? 20 : radius * 2 + 8;
   const height = depth + 3;
   let strip = Manifold.cube([pitch * n + 4, width, height]);
@@ -307,7 +535,7 @@ export function makeCoupon(wasm: ManifoldToplevel, type: ConnectorType, radius =
     const cx = 2 + pitch * (i + 0.5);
     if (type === 'dovetail') {
       // slot opens on the top face and runs through the strip along Y
-      const w = radius, d = depth, f = d * DOVETAIL_FLARE;
+      const w = radius, d = depth, f = d * flare;
       const cs = CrossSection.ofPolygons([[[-w, -0.05], [w, -0.05], [w + f, d], [-w - f, d]]]).offset(clr, 'Miter');
       const slot = Manifold.extrude(cs, width + 2).transform(frame([1, 0, 0], [0, 0, -1], [0, 1, 0], [cx, -1, height]));
       strip = strip.subtract(slot);
@@ -328,7 +556,7 @@ export function makeCoupon(wasm: ManifoldToplevel, type: ConnectorType, radius =
     // pin printed lying flat would need supports; standing it up is fine at this size
     parts.push({ name: 'coupon_dowel_pin', solid: Manifold.cylinder(depth * 2 - 0.6, radius, radius, seg) });
   } else {
-    const w = radius, d = depth, f = d * DOVETAIL_FLARE;
+    const w = radius, d = depth, f = d * flare;
     const cs = CrossSection.ofPolygons([[[-w, 0], [w, 0], [w + f, d], [-w - f, d]]]);
     const tab = Manifold.extrude(cs, 20).transform(frame([1, 0, 0], [0, 0, 1], [0, -1, 0], [w + f + 4, 20, 3]));
     parts.push({ name: 'coupon_dovetail_key', solid: Manifold.cube([2 * (w + f) + 8, 20, 3]).add(tab) });

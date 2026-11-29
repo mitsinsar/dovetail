@@ -36,6 +36,8 @@ section.disabled { opacity: .4; pointer-events: none; }
 .slider span { color: var(--dim); }
 .slider em { font-style: normal; font-variant-numeric: tabular-nums; }
 .slider input { grid-column: 1 / -1; accent-color: var(--accent); }
+.sizes { margin-top: 10px; }
+.sizes .note { color: var(--dim); font-size: 11px; margin: -2px 0 8px; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .actions button.primary:first-child:nth-last-child(3) { flex-basis: 100%; } /* slicer export on its own row above the zips */
@@ -90,10 +92,6 @@ footer { margin-top: auto; padding: 14px 16px; }
 .link.danger { color: var(--bad); }
 .info { color: var(--ok); margin-bottom: 6px; }
 .seg.four { grid-template-columns: repeat(4, 1fr); }
-.clr { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 6px; align-items: center; margin-bottom: 8px; }
-.clr > span { color: var(--dim); font-size: 12px; }
-.clr .num input { padding: 5px 4px; }
-.clr .num.hl { border-color: var(--accent); }
 .conns li span { font-size: 12px; }
 .conns li.unused span { color: var(--bad); }
 .override { margin-bottom: 8px; padding-right: 4px; }
@@ -103,11 +101,6 @@ footer { margin-top: auto; padding: 14px 16px; }
 .link:hover { color: var(--text); }
 .link:disabled { opacity: .4; }
 .editor .seg button { text-transform: capitalize; }
-.clr { grid-template-columns: repeat(3, 1fr); }
-.clr > span { grid-column: 1 / -1; }
-.clr .num { flex-direction: column; align-items: stretch; padding: 4px 6px 0; }
-.clr .num span { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; }
-.clr .num input { padding: 2px 0 5px; }
 .row3.settings { margin-top: 6px; }
 .row3.settings .num { padding-right: 4px; }
 .row3.settings .num span { white-space: nowrap; font-size: 11px; }
@@ -151,7 +144,6 @@ body { background: var(--bg); }
 .note b { color: var(--text); font-weight: 600; }
 .warn { color: var(--warn); font-size: 12px; margin: 8px 0 0; }
 .joins { color: var(--accent); margin-left: 6px; font-size: 11px; }
-.clr .num .suffix { display: none; }
 
 details { margin-top: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 10px; }
 details[open] { padding-bottom: 10px; }

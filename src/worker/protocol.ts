@@ -7,7 +7,7 @@ import type { PackResult } from '../core/pack';
 export type Request =
   | { type: 'load'; file?: ArrayBuffer; scale?: number } // no file = rescale the cached one; no scale = auto-detect
   | { type: 'cut'; planes: Plane[]; connectors: Connector[] | null; settings: ConnectorSettings; labels: boolean } // null = auto-place; labels = engrave matching numbers
-  | { type: 'coupon'; connector: ConnectorType; radius: number; depth: number }
+  | { type: 'coupon'; connector: ConnectorType; radius: number; depth: number; angle?: number }
   | { type: 'pack'; meshes: IndexedMesh[]; bed: Vec3; gap: number; margin: number; poses: (number | null)[] } // poses: per part, a pinned pose option or null
   | { type: 'autosplit'; bed: Vec3; margin: number; minPart: number; reserve: number; cornerCuts: boolean } // cornerCuts: straighten L-shaped parts when that saves plates
   | { type: 'sample' }; // a model to try the app with

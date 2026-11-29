@@ -81,14 +81,14 @@ On the demo rook (520 mm, 256 mm bed) the even split would be at 173.3 and 346.7
 
 ### Placement
 
-For every cut plane, `planeSection` takes the solid's cross-section on that plane in 2D. Each separate region of the section (a hollow model can have several) is handled on its own:
+For every cut plane, `planeSection` takes the solid's cross-section on that plane in 2D. `faceRegions` splits it into separate regions (a hollow model can have several) and splits those again along every other cut plane's trace, so each region lies between exactly one pair of parts. Each region is handled on its own:
 
 1. **How thick is it?** A binary search on inward offsets finds the largest inset at which the region still has area, roughly half its thinnest width.
-2. **How big can a connector be?** Peg and dowel radius is `0.55 × (thickness − 1.2 mm wall − clearance)`, capped at 5 mm. Regions too thin for a 1.2 mm radius are skipped and reported.
+2. **How big can a connector be?** Peg and dowel radius is the size set in the panel, capped at `0.8 × (thickness − 1.2 mm wall − clearance)`. Regions too thin for a 1.2 mm radius are skipped and reported.
 3. **Where?** The region is shrunk by `radius + clearance + wall`, so a connector anywhere inside it keeps a wall around it. The first connector goes to the thickest spot; the rest are spread by farthest-point sampling over a grid of candidates. Long faces get more connectors, up to four.
-4. **How deep?** `max(4, 2.2 × radius)`, capped at 45% of `min part` so it never reaches through a short part.
+4. **How deep?** The depth set in the panel, scaled down with the radius when that had to shrink, and capped at 80% of `min part` so it never reaches through a short part.
 
-Dovetails get one per region, centred. The tenon slides vertically when the cut is vertical (so it prints and assembles naturally), otherwise along the face's short side. Its narrow width is 30% of the room across the slide, at most 16 mm, with a 15° flare. If the face is too narrow, that region gets a peg instead.
+Dovetails slide vertically when the cut is vertical (so they print and assemble naturally), otherwise along the face's short principal axis. The plane's own axes are tried as well, and another direction wins only if it holds clearly bigger joints. For each direction, lines across the face are scanned. Where a line runs through material, the tenon would run that whole stretch, and the stretch is kept if a band as wide as the tenon's wide end plus clearance and a 1.6 mm wall each side is all material. If the requested size doesn't fit, a binary search finds the biggest scaled-down one that does (at least 2 mm wide and deep). From those spots, the most central of the biggest goes first, then spread-out ones, up to four on wide faces. A spot is dropped if its slot would run into a connector already placed on another face, which happens where cuts cross. A region with no spot gets a peg instead.
 
 ### Application
 

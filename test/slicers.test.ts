@@ -14,7 +14,7 @@ console.log('prusa grid', [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => prusaGridCoords
 function check(name: string, solid: any, bed: [number, number, number]) {
   const r = autoSplit(solid, { bed, margin: 2, minPart: 20, reserve: protrusionReserve('peg', 20) });
   const planes = r.cuts.map((c) => { const pt: [number, number, number] = [0, 0, 0]; pt[c.axis] = c.pos; return planeFrom(c.axis, 0, 0, pt); });
-  const { connectors } = placeConnectors(solid, planes, { type: 'peg', clearance: DEFAULT_CLEARANCE, maxPerFace: 4, minPart: 20 });
+  const { connectors } = placeConnectors(w, solid, planes, { type: 'peg', clearance: DEFAULT_CLEARANCE, maxPerFace: 4, minPart: 20 });
   const { bodies } = applyConnectors(w, cutBodies(solid, planes), planes, connectors, DEFAULT_CLEARANCE);
   const parts = toParts(bodies);
   const pack = packPlates(parts.map((p) => p.mesh), bed, 4, 2);

@@ -96,7 +96,7 @@ async function handle(req: Request): Promise<Response> {
       const planes = req.planes as Plane[];
       let skipped = 0;
       let connectors = req.connectors;
-      if (!connectors) ({ connectors, skipped } = placeConnectors(model, planes, req.settings));
+      if (!connectors) ({ connectors, skipped } = placeConnectors(wasm, model, planes, req.settings));
       const bodies = cutBodies(model, planes);
       const applied = applyConnectors(wasm, bodies, planes, connectors, req.settings.clearance);
       const used = connectors.filter((c) => applied.used.has(c.id));
@@ -107,7 +107,7 @@ async function handle(req: Request): Promise<Response> {
       return { type: 'cut', parts, pins, connectors, applied: [...applied.used], skipped, links, ms: performance.now() - t0 };
     }
     case 'coupon': {
-      const parts = makeCoupon(wasm, req.connector, req.radius, req.depth).map(({ name, solid }) => {
+      const parts = makeCoupon(wasm, req.connector, req.radius, req.depth, req.angle).map(({ name, solid }) => {
         const mesh = fromManifold(solid); solid.delete(); return { name, mesh };
       });
       return { type: 'coupon', parts };
