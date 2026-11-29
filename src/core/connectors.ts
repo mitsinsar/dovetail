@@ -184,79 +184,101 @@ export function placeConnectors(wasm: ManifoldToplevel, solid: Manifold, planes:
   let skipped = 0;
   if (s.type === 'none') return { connectors: out, skipped };
   const sizes = s.sizes ?? DEFAULT_SIZES;
-  const taken: Box[] = []; // space claimed by connectors so far: a dovetail must not cross another near a corner
+  // space claimed by connectors so far, so a dovetail doesn't cross one on another cut near a corner
+  // (connectors on the same cut but another piece of it sit in other parts and can't meet)
+  const taken: Box[] = [];
+  // every piece of every cut face, smallest first: a small piece has few spots that fit, so it picks
+  // before a big neighbour's connectors take the shared corner
+  const pieces: { pi: number; region: CrossSection; area: number; u: Vec3; v: Vec3; n: Vec3; to3: (x: number, y: number) => Vec3 }[] = [];
   planes.forEach((plane, pi) => {
     const { cs, u, v, n, origin } = planeSection(solid, plane);
     const to3 = (x: number, y: number) => add(origin, add(mul(u, x), mul(v, y)));
     for (const region of faceRegions(wasm, cs, planes, pi, u, v)) {
-      if (region.area() < 4) { region.delete(); continue; }
-      const t = maxInset(region);
-      const polys = region.toPolygons();
-
-      if (s.type === 'dovetail') {
-        const dts = placeDovetails(polys, u, v, n, to3, {
-          ...sizes.dovetail, depth: Math.min(sizes.dovetail.depth, depthCap(s.minPart)), clearance: s.clearance.dovetail, max: s.maxPerFace,
-        }, taken);
-        if (dts.length) {
-          for (const dt of dts) {
-            const c: Connector = { ...dt, id: `${pi}-${out.length}`, plane: pi };
-            out.push(c); taken.push(connectorBox(c, n, s.clearance.dovetail));
-          }
-          region.delete(); continue;
-        }
-        // otherwise fall through to a peg
-      }
-      const type: ConnectorType = s.type === 'dowel' ? 'dowel' : 'peg';
-      const clr = s.clearance[type], want = sizes[type];
-      const r = Math.min(want.diameter / 2, (t - WALL - clr) * 0.8);
-      if (r < 1.2) { skipped++; region.delete(); continue; }
-      const inset = region.offset(-(r + clr + WALL));
-      if (inset.isEmpty()) { skipped++; inset.delete(); region.delete(); continue; }
-      const ip = inset.toPolygons();
-      const b = inset.bounds();
-      const long = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]);
-      const k = Math.max(1, Math.min(s.maxPerFace, 1 + Math.floor(long / (r * 7))));
-      // a smaller peg than asked for gets proportionally shorter
-      const depth = Math.max(3, Math.min(depthCap(s.minPart), want.depth * (r / (want.diameter / 2))));
-      // seed at the deepest point of the region so a single connector sits in the thickest spot
-      const deep = region.offset(-t * 0.9);
-      const seed = deep.isEmpty() ? centroid(ip) : centroid(deep.toPolygons());
-      deep.delete();
-      for (const [x, y] of spreadPoints(ip, k, r * 4, seed)) {
-        const c: Connector = { id: `${pi}-${out.length}`, plane: pi, type, at: to3(x, y), radius: round(r), depth: round(depth), slide: u, length: 0 };
-        out.push(c); taken.push(connectorBox(c, n, clr));
-      }
-      inset.delete();
-      region.delete();
+      const area = region.area();
+      if (area < 4) region.delete(); else pieces.push({ pi, region, area, u, v, n, to3 });
     }
     cs.delete();
   });
+  pieces.sort((a, b) => a.area - b.area);
+  for (const { pi, region, u, v, n, to3 } of pieces) {
+    const t = maxInset(region);
+    const polys = region.toPolygons();
+
+    if (s.type === 'dovetail') {
+      const dts = placeDovetails(polys, u, v, n, to3, {
+        ...sizes.dovetail, depth: Math.min(sizes.dovetail.depth, depthCap(s.minPart)), clearance: s.clearance.dovetail, max: s.maxPerFace,
+      }, taken.filter((t) => t.plane !== pi));
+      if (dts.length) {
+        for (const dt of dts) {
+          const c: Connector = { ...dt, id: `${pi}-${out.length}`, plane: pi };
+          out.push(c); taken.push({ ...connectorBox(c, n, s.clearance.dovetail), plane: pi });
+        }
+        region.delete(); continue;
+      }
+      // otherwise fall through to a peg
+    }
+    const type: ConnectorType = s.type === 'dowel' ? 'dowel' : 'peg';
+    const clr = s.clearance[type], want = sizes[type];
+    const r = Math.min(want.diameter / 2, (t - WALL - clr) * 0.8);
+    if (r < 1.2) { skipped++; region.delete(); continue; }
+    const inset = region.offset(-(r + clr + WALL));
+    if (inset.isEmpty()) { skipped++; inset.delete(); region.delete(); continue; }
+    const ip = inset.toPolygons();
+    const b = inset.bounds();
+    const long = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]);
+    const k = Math.max(1, Math.min(s.maxPerFace, 1 + Math.floor(long / (r * 7))));
+    // a smaller peg than asked for gets proportionally shorter
+    const depth = Math.max(3, Math.min(depthCap(s.minPart), want.depth * (r / (want.diameter / 2))));
+    // seed at the deepest point of the region so a single connector sits in the thickest spot
+    const deep = region.offset(-t * 0.9);
+    const seed = deep.isEmpty() ? centroid(ip) : centroid(deep.toPolygons());
+    deep.delete();
+    for (const [x, y] of spreadPoints(ip, k, r * 4, seed)) {
+      const c: Connector = { id: `${pi}-${out.length}`, plane: pi, type, at: to3(x, y), radius: round(r), depth: round(depth), slide: u, length: 0 };
+      out.push(c); taken.push({ ...connectorBox(c, n, clr), plane: pi });
+    }
+    inset.delete();
+    region.delete();
+  }
+  // list them cut by cut, as before
+  out.sort((a, b) => a.plane - b.plane);
   return { connectors: out, skipped };
 }
 
 type Pt = [number, number];
-interface Box { min: Vec3; max: Vec3 }
+/** An oriented box: centre, three unit axes and the half size along each. */
+interface Box { c: Vec3; axes: [Vec3, Vec3, Vec3]; half: number[]; plane?: number }
 
 /** How far a dovetail slot runs past its tenon, so it opens out of a part that flares out below the face. */
 const slotOverrun = (depth: number) => 2 * depth + 4;
 
-/** World box around everything a connector cuts or adds (slot, hole, tenon, peg). */
+/**
+ * World box around what a connector cuts or adds (slot, hole, tenon, peg). A slot's overrun past the
+ * tenon is left out: it only removes material where the part bulges past the face, never at a crossing cut.
+ */
 function connectorBox(c: Connector, n: Vec3, clr: number): Box {
-  const pts: Vec3[] = [];
   if (c.type === 'dovetail') {
-    const across = norm(cross(c.slide, n)), half = c.radius + c.depth * flareOf(c) + clr, l = (c.length + slotOverrun(c.depth)) / 2;
-    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const e of [-1, 1]) {
-      pts.push(add(c.at, add(add(mul(c.slide, a * l), mul(across, b * half)), mul(n, e * (c.depth + clr)))));
-    }
-  } else {
-    const [u, v] = planeBasis(n), r = c.radius + clr;
-    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const e of [-1, 1]) {
-      pts.push(add(c.at, add(add(mul(u, a * r), mul(v, b * r)), mul(n, e * (c.depth + clr)))));
-    }
+    const across = norm(cross(c.slide, n));
+    return { c: c.at, axes: [c.slide, across, n], half: [c.length / 2, c.radius + c.depth * flareOf(c) + clr, c.depth + clr] };
   }
-  return { min: [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))) as Vec3, max: [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k]))) as Vec3 };
+  const [u, v] = planeBasis(n), r = c.radius + clr;
+  return { c: c.at, axes: [u, v, n], half: [r, r, c.depth + clr] };
 }
-const boxesMeet = (a: Box, b: Box) => [0, 1, 2].every((k) => a.min[k] < b.max[k] && b.min[k] < a.max[k]);
+/** Material kept between connectors on different faces, so the corner between two slots isn't a sliver. */
+const CORNER_WALL = 3;
+/** Whether two boxes, each grown by half the corner wall, overlap (separating axis test). */
+function boxesMeet(a: Box, b: Box) {
+  const g = CORNER_WALL / 2, ha = a.half.map((x) => x + g), hb = b.half.map((x) => x + g);
+  const d = add(b.c, mul(a.c, -1));
+  const tests: Vec3[] = [...a.axes, ...b.axes];
+  for (const x of a.axes) for (const y of b.axes) { const cz = cross(x, y); if (Math.hypot(...cz) > 1e-6) tests.push(norm(cz)); }
+  for (const t of tests) {
+    const ra = a.axes.reduce((s, x, i) => s + ha[i] * Math.abs(dot(x, t)), 0);
+    const rb = b.axes.reduce((s, x, i) => s + hb[i] * Math.abs(dot(x, t)), 0);
+    if (Math.abs(dot(d, t)) >= ra + rb) return false;
+  }
+  return true;
+}
 interface DoveWant { width: number; depth: number; angle: number; clearance: number; max: number }
 interface DoveSpot { o: number; p: number; q: number; scale: number; half: number }
 
@@ -313,8 +335,12 @@ function doveSpots(polys: SimplePolygon[], s: Pt, w: DoveWant): DoveSpot[] {
     const o = lo + ((hi - lo) * i) / steps;
     for (const [p, q] of chords(edges, o)) {
       if (q - p < 2) continue;
-      const end = Math.min(0.5, (q - p) * 0.1); // let slanted ends of the chord poke out a little
-      const fits = (scale: number) => clear(edges, p + end, q - end, o, halfAt(scale));
+      // the ends of the chord may run out past a curved or slanted rim: the tenon is trimmed to the
+      // part and the slot opens out through the side, so only the middle has to be all material
+      const fits = (scale: number) => {
+        const h = halfAt(scale), end = Math.min((q - p) * 0.2, h);
+        return clear(edges, p + end, q - end, o, h);
+      };
       let scale = 1;
       if (!fits(1)) {
         // biggest size that fits, to within 2 %, but no smaller than 2 mm deep and wide
@@ -336,22 +362,28 @@ function pickSpots(spots: DoveSpot[], max: number, centre: Pt): DoveSpot[] {
   const good = spots.filter((x) => x.scale >= best * 0.8);
   const mid = (x: DoveSpot): Pt => [(x.p + x.q) / 2, x.o];
   const d = (x: DoveSpot, y: Pt) => Math.hypot(mid(x)[0] - y[0], mid(x)[1] - y[1]);
-  const chosen: DoveSpot[] = [good.filter((x) => x.scale >= best * 0.95).reduce((m, x) => (d(x, centre) < d(m, centre) ? x : m))];
+  const big = good.filter((x) => x.scale >= best * 0.95);
+  const first = big.reduce((m, x) => (d(x, centre) < d(m, centre) ? x : m));
   const overlaps = (x: DoveSpot, y: DoveSpot) => x.p < y.q && y.p < x.q && Math.abs(x.o - y.o) < x.half + y.half;
   // how many fit: one per ~6 tenon widths across the face
-  const span = Math.max(...good.map((x) => x.o)) - Math.min(...good.map((x) => x.o));
-  const want = Math.max(1, Math.min(max, 1 + Math.floor(span / (chosen[0].half * 6))));
-  while (chosen.length < want) {
-    let pick: DoveSpot | null = null, far = -1;
+  const lo = Math.min(...good.map((x) => x.o)), hi = Math.max(...good.map((x) => x.o));
+  const want = Math.max(1, Math.min(max, 1 + Math.floor((hi - lo) / (first.half * 6))));
+  if (want === 1) return [first];
+  // spread evenly across the face, each in the middle of its own share, so none hugs an edge
+  // (the edge is often where another cut crosses, and a slot there leaves a thin corner)
+  const chosen: DoveSpot[] = [];
+  for (let i = 0; i < want; i++) {
+    const target: Pt = [centre[0], lo + ((hi - lo) * (i + 0.5)) / want];
+    let pick: DoveSpot | null = null, gap = Infinity;
     for (const x of good) {
       if (chosen.some((c) => overlaps(x, c))) continue;
-      const m = Math.min(...chosen.map((c) => d(x, mid(c))));
-      if (m > far) { far = m; pick = x; }
+      // close to the target across the face; a smaller size costs as much as being a tenon width off
+      const g = Math.abs(x.o - target[1]) + Math.abs(mid(x)[0] - target[0]) * 0.25 + (1 - x.scale / best) * first.half * 10;
+      if (g < gap) { gap = g; pick = x; }
     }
-    if (!pick || far < chosen[0].half * 4) break;
-    chosen.push(pick);
+    if (pick && Math.abs(pick.o - target[1]) < (hi - lo) / want) chosen.push(pick);
   }
-  return chosen;
+  return chosen.length ? chosen : [first];
 }
 
 /**
@@ -385,14 +417,22 @@ function placeDovetails(polys: SimplePolygon[], u: Vec3, v: Vec3, n: Vec3, to3: 
       };
     };
     // drop spots that would run into a connector already placed on another face
-    const free = doveSpots(polys, s, w).filter((x) => {
-      const b = connectorBox({ ...make(x), id: '', plane: 0 }, n, w.clearance);
-      return !taken.some((t) => boxesMeet(t, b));
+    // a spot that runs into a connector on another cut tries smaller sizes before giving up
+    const minScale = Math.max(2 / w.depth, 2 / w.width);
+    const meets = (x: DoveSpot) => { const b = connectorBox({ ...make(x), id: '', plane: 0 }, n, w.clearance); return taken.some((t) => boxesMeet(t, b)); };
+    const free = doveSpots(polys, s, w).flatMap((x) => {
+      for (let k = x.scale; k >= minScale; k *= 0.85) {
+        const y = { ...x, scale: k, half: x.half - (x.scale - k) * (w.width / 2 + w.depth * Math.tan((w.angle * Math.PI) / 180)) };
+        if (!meets(y)) return [y];
+      }
+      return [];
     });
     const picked = pickSpots(free, w.max, [cx * s[0] + cy * s[1], cx * a[0] + cy * a[1]]);
-    return { picked: picked.map(make), score: picked.reduce((t, x) => t + x.scale, 0) };
+    return { picked: picked.map(make), // size counts first, count only a little: a direction that fits more dovetails only in the corners
+    // beside a crossing cut must not beat one with a full-size dovetail in the middle
+    score: picked.length ? Math.max(...picked.map((x) => x.scale)) + 0.1 * picked.length : 0 };
   });
-  // the first direction wins unless another holds clearly more
+  // the first direction wins unless another holds clearly bigger dovetails
   return options.reduce((best, o, i) => (o.score > best.score * (i ? 1.3 : 1) ? o : best), options[0]).picked;
 }
 

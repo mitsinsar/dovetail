@@ -1,6 +1,6 @@
 {
   "name": "dovetail",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "Split large STL and STEP files into printable parts with pegs, dowels or dovetails, packed onto plates for Bambu Studio, OrcaSlicer and PrusaSlicer. Runs entirely in the browser.",
   "license": "MIT",
