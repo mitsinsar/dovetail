@@ -519,7 +519,7 @@ export default function App() {
       <aside className="panel">
         <header>
           <h1>Dovetail</h1>
-          <span className="tag">v0.6</span>
+          <span className="tag">v{__APP_VERSION__}</span>
           <div className="seg mini" title="Units for every length">
             {UNITS.map((u) => (
               <button key={u.label} className={unit.label === u.label ? 'on' : ''} onClick={() => setUnit(u)}>{u.label}</button>
