@@ -69,17 +69,21 @@ function savedUnit(): Unit {
 interface Snapshot {
   specs: PlaneSpec[]; connType: ConnectorType | 'none'; clearance: Record<ConnectorType, number>; labels: boolean;
   connectors: Connector[] | null; applied: Set<string>; parts: Part[] | null; pins: Part[]; cutPlanes: Plane[];
-  links: FaceLink[]; layout: PackResult | null;
+  links: FaceLink[]; layout: PackResult | null; poses: Poses;
 }
 
 /** What a project file saves. */
 interface ProjectState {
   scale: number; bed: Vec3; printer: string; slicer: SlicerId; margin: number; minPart: number; gap: number;
   specs: PlaneSpec[]; connType: ConnectorType | 'none'; clearance: Record<ConnectorType, number>; labels: boolean;
-  cornerCuts: boolean; connectors: Connector[] | null; cut: boolean; print: PrintSettings;
+  cornerCuts: boolean; connectors: Connector[] | null; cut: boolean; print: PrintSettings; poses: Poses;
 }
 
+/** Per part (then pins), the pose option the user picked, or null to let packing choose. */
+type Poses = (number | null)[];
+
 const HISTORY = 100;
+const SUPPORT_MM2 = 50; // less overhang than this prints fine without support
 const centerOf = (b: BBox): Vec3 => [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
 const planesOf = (specs: PlaneSpec[], c: Vec3) => specs.map((s) => {
   const pt: Vec3 = [...c];
@@ -118,6 +122,7 @@ export default function App() {
   const [hovered, setHovered] = useState<number | null>(null);
   const [gap, setGap] = useState(4);
   const [layout, setLayout] = useState<PackResult | null>(null);
+  const [poses, setPoses] = useState<Poses>([]);
   const [view, setView] = useState<'assembly' | 'plates'>('assembly');
   const packTimer = useRef<number>();
   const packSeq = useRef(0); // only the newest pack request may set the layout
@@ -146,7 +151,7 @@ export default function App() {
   const past = useRef<Snapshot[]>([]), future = useRef<Snapshot[]>([]);
   const lastStep = useRef<{ key: string; at: number } | null>(null);
   const [, setHistoryTick] = useState(0);
-  const snapshot = (): Snapshot => ({ specs, connType, clearance, labels, connectors, applied, parts, pins, cutPlanes, links, layout });
+  const snapshot = (): Snapshot => ({ specs, connType, clearance, labels, connectors, applied, parts, pins, cutPlanes, links, layout, poses });
   /** Record the state before an edit. Edits with the same `key` in quick succession (a drag) are one step. */
   const remember = (key?: string) => {
     const now = Date.now();
@@ -160,10 +165,10 @@ export default function App() {
     cutSeq.current++; window.clearTimeout(recutTimer.current); invalidatePack();
     setSpecs(s.specs); setConnType(s.connType); setClearance(s.clearance); setLabels(s.labels);
     setConnectors(s.connectors); setApplied(s.applied); setParts(s.parts); setPins(s.pins); setCutPlanes(s.cutPlanes);
-    setLinks(s.links); setLayout(s.layout); setActiveConn(null); setBusy(null);
+    setLinks(s.links); setLayout(s.layout); setPoses(s.poses); setActiveConn(null); setBusy(null);
     setActive((a) => (a !== null && a < s.specs.length ? a : null));
     if (!s.parts) setView('assembly');
-    else if (!s.layout) doPack(s.parts, s.pins);
+    else if (!s.layout) doPack(s.parts, s.pins, bed, gap, margin, s.poses);
     lastStep.current = null;
     setHistoryTick((n) => n + 1);
   };
@@ -185,7 +190,7 @@ export default function App() {
   /** Clear the last cut (any edit to the planes invalidates it). */
   const clearCut = () => {
     cutSeq.current++;
-    setParts(null); setPins([]); setLinks([]); setConnectors(null); setActiveConn(null); setLayout(null); setView('assembly');
+    setParts(null); setPins([]); setLinks([]); setConnectors(null); setActiveConn(null); setLayout(null); setPoses([]); setView('assembly');
     invalidatePack();
   };
   const editSpecs = (next: PlaneSpec[], key?: string) => {
@@ -235,7 +240,7 @@ export default function App() {
     if (next.length) doCut(next);
   };
 
-  const doCut = async (from: PlaneSpec[] = specs, conns: Connector[] | null = null, settings = settingsFor(), withLabels = labels) => {
+  const doCut = async (from: PlaneSpec[] = specs, conns: Connector[] | null = null, settings = settingsFor(), withLabels = labels, keepPoses?: Poses) => {
     const box = loadedRef.current?.bbox;
     if (!box) return;
     const pl = planesOf(from, centerOf(box));
@@ -246,7 +251,11 @@ export default function App() {
     setBusy(null);
     if (res.type === 'error') { setError(res.message); return; }
     setParts(res.parts); setPins(res.pins); setCutPlanes(pl); setLinks(res.links); setHovered(null);
-    doPack(res.parts, res.pins);
+    // same parts as before (a connector edit): keep the poses the user picked
+    const same = parts && pins && res.parts.length === parts.length && res.pins.length === pins.length;
+    const nextPoses = keepPoses ?? (same ? poses : []);
+    setPoses(nextPoses);
+    doPack(res.parts, res.pins, bed, gap, margin, nextPoses);
     setConnectors(res.connectors); setApplied(new Set(res.applied));
     if (!conns && res.skipped) setInfo(`${res.skipped} cut face(s) too thin for a connector`);
   };
@@ -257,10 +266,11 @@ export default function App() {
     return ++packSeq.current;
   };
   /** Orient every part and pack onto plates (in the worker). */
-  const doPack = async (ps: Part[], pn: Part[], b = bed, g = gap, m = margin) => {
+  const doPack = async (ps: Part[], pn: Part[], b = bed, g = gap, m = margin, pz: Poses = poses) => {
     const seq = invalidatePack();
     setLayout(null);
-    const res = await call<'pack'>({ type: 'pack', meshes: [...ps, ...pn].map((p) => p.mesh), bed: b, gap: g, margin: m });
+    const meshes = [...ps, ...pn].map((p) => p.mesh);
+    const res = await call<'pack'>({ type: 'pack', meshes, bed: b, gap: g, margin: m, poses: meshes.map((_, i) => pz[i] ?? null) });
     if (seq !== packSeq.current) return;
     if (res.type === 'error') { setError(res.message); return; }
     setLayout(res.result);
@@ -269,6 +279,17 @@ export default function App() {
     if (!parts) return;
     window.clearTimeout(packTimer.current);
     packTimer.current = window.setTimeout(() => doPack(parts, pins, b, g, m), 400);
+  };
+
+  /** Lay part `i` on its next pose option and repack. */
+  const nextPose = (i: number) => {
+    const p = layout?.placed.find((x) => x.index === i);
+    if (!parts || !p || p.poses < 2) return;
+    remember();
+    const next = [...poses];
+    next[i] = (p.pose + 1) % p.poses;
+    setPoses(next);
+    doPack(parts, pins, bed, gap, margin, next);
   };
 
   const choosePrinter = (id: string) => {
@@ -377,6 +398,7 @@ export default function App() {
   const letter = (i: number) => `${String.fromCharCode(65 + (i % 26))}${i >= 26 ? Math.floor(i / 26) : ''}`;
   const partName = (i: number) => `${loaded?.name ?? 'part'}_${letter(i)}`;
   const objName = (i: number) => (parts && i >= parts.length ? `${loaded!.name}_pin${i - parts.length + 1}` : partName(i));
+  const placedOf = (i: number) => layout?.placed.find((x) => x.index === i);
   const labelsOf = (i: number) => links.filter((l) => l.label && (l.a === i || l.b === i)).map((l) => l.label!);
 
   const assembly = useMemo(() => (parts && links.some((l) => l.slide) ? assemblyOrder(parts.length, links) : null), [parts, links]);
@@ -422,7 +444,7 @@ export default function App() {
     if (!loaded || !source.current) return;
     const state: ProjectState = {
       scale: loaded.scale, bed, printer: printerId, slicer, margin, minPart, gap, specs, connType, clearance, labels, cornerCuts,
-      connectors: parts ? connectors : null, cut: !!parts, print,
+      connectors: parts ? connectors : null, cut: !!parts, print, poses,
     };
     download(writeProject<ProjectState>({ name: loaded.name, fileName: source.current.fileName, model: source.current.bytes, state }),
       `${loaded.name}${PROJECT_EXT}`, 'application/zip').then((note) => note && setInfo(note));
@@ -446,7 +468,7 @@ export default function App() {
     const specsIn = (s.specs ?? []).map((x) => ({ axis: x.axis, pos: x.pos, tiltA: x.tiltA ?? 0, tiltB: x.tiltB ?? 0, corner: x.corner }));
     setSpecs(specsIn);
     setInfo(`Opened ${p.name}${PROJECT_EXT}`);
-    if (specsIn.length && (s.cut ?? true)) doCut(specsIn, s.connectors ?? null, settingsFor(type, clr, s.minPart ?? minPart), withLabels);
+    if (specsIn.length && (s.cut ?? true)) doCut(specsIn, s.connectors ?? null, settingsFor(type, clr, s.minPart ?? minPart), withLabels, s.poses ?? []);
   };
 
   const openSample = async () => {
@@ -702,10 +724,17 @@ export default function App() {
                   onMouseEnter={() => setHovered(i)} onMouseLeave={() => setHovered(null)}>
                   <i style={{ background: PART_COLORS[i % PART_COLORS.length] }} />
                   <b>{letter(i)}</b>
-                  <span>{len3(sizeOf(p.bbox))}
+                  <span><span className="size">{len3(sizeOf(p.bbox))}</span>
                     {labelsOf(i).length > 0 && <small className="joins">{labelsOf(i).map((n) => `#${n}`).join(' ')}</small>}</span>
-                  {layout && <em className="plate-no">P{(layout.placed.find((x) => x.index === i)?.plate ?? 0) + 1}</em>}
-                  <FitBadge fit={fitOf(sizeOf(p.bbox), bed)} />
+                  {layout && <em className="plate-no">P{(placedOf(i)?.plate ?? 0) + 1}</em>}
+                  <em className="badges">
+                    {(placedOf(i)?.overhang ?? 0) > SUPPORT_MM2 && <span className="fit rotate" title={`About ${Math.round(placedOf(i)!.overhang / 100)} cm² of overhang in this pose`}>supports</span>}
+                    {(!layout || fitOf(sizeOf(p.bbox), bed) !== 'fits') && <FitBadge fit={fitOf(sizeOf(p.bbox), bed)} />}
+                    {layout && (placedOf(i)?.poses ?? 0) > 1 && (
+                      <button className={`pose${poses[i] != null ? ' on' : ''}`} onClick={() => nextPose(i)}
+                        title={`Lay it on another face (${placedOf(i)!.pose + 1} of ${placedOf(i)!.poses}${poses[i] != null ? ', picked by you' : ''})`}>↻</button>
+                    )}
+                  </em>
                 </li>
               ))}
             </ul>

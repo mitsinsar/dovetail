@@ -114,7 +114,7 @@ async function handle(req: Request): Promise<Response> {
     }
     case 'pack': {
       const t0 = performance.now();
-      const result = packPlates(req.meshes, req.bed, req.gap, req.margin);
+      const result = packPlates(req.meshes, req.bed, req.gap, req.margin, req.poses);
       return { type: 'pack', result, ms: performance.now() - t0 };
     }
     case 'autosplit': {

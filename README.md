@@ -39,7 +39,7 @@ Big prints don't fit on a 256 mm bed, let alone a 180 mm one. Splitting them in 
 | **Connectors** | Pegs, dowels (with loose pins) or sliding dovetails, placed automatically on every face. Change the type, size, depth or clearance of any single connector. A side-view drawing shows the shape as you change it. |
 | **Numbered faces** | Matching numbers are engraved into both sides of every cut face, so you know which parts go together. With dovetails you also get the order to slide them in. |
 | **Tolerance test coupon** | A small print with six clearances (0.05–0.30 mm) so you can dial in the fit before printing the big parts. |
-| **Print orientation** | Every part is laid on its best flat face: most bed contact, least overhang, lowest height. |
+| **Print orientation** | Every part is laid on its best flat face: most bed contact, least overhang, lowest height. Parts that need supports are flagged, and ↻ turns any part onto another face. |
 | **Multi-plate packing** | Packs real footprints rather than bounding boxes, so parts nest into each other's gaps. Tries several orders and keeps the fewest plates. |
 | **Slicer-native export** | One 3MF with the plates already set up for Bambu Studio and OrcaSlicer (36 plates) or PrusaSlicer 2.9+ (9 beds). A per-plate zip for Cura and others, or a plain STL or STEP zip. |
 | **Printer presets** | 19 printers from Bambu Lab, Prusa, Creality, Elegoo, QIDI and Voron, or a custom bed. Remembered per browser. |

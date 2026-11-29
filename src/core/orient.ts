@@ -121,6 +121,39 @@ export function orientForPrint(mesh: IndexedMesh, bed: Vec3): Oriented {
 
 /** Best `k` distinct orientations, best first. Unfit orientations only appear if nothing fits. */
 export function orientCandidates(mesh: IndexedMesh, bed: Vec3, k = 3): Oriented[] {
+  return printable(rankOrientations(mesh, bed)).slice(0, k);
+}
+
+/**
+ * The orientations a user can pick from: up to `k` distinct ones, best first,
+ * without the printability filter auto-packing uses. Indices into this list
+ * are what `PlacedPart.pose` and pinned poses refer to.
+ */
+export function poseOptions(mesh: IndexedMesh, bed: Vec3, k = 6): Oriented[] {
+  return rankOrientations(mesh, bed).slice(0, k);
+}
+
+/**
+ * Everything packing needs about a part's poses: the options a user can pick
+ * from, and which of them (indices, best first) auto-packing may use.
+ */
+export function poseChoices(mesh: IndexedMesh, bed: Vec3): { options: Oriented[]; auto: number[] } {
+  const options = poseOptions(mesh, bed);
+  return { options, auto: printable(options).slice(0, 3).map((o) => options.indexOf(o)) };
+}
+
+/** Alternates auto-packing may use: not much taller than the best, not a tall thin tower, not much more overhang. */
+function printable(all: Oriented[]): Oriented[] {
+  const [first] = all;
+  if (!first) return [];
+  return all.filter((o, i) => i === 0 || (
+    o.size[2] <= Math.max(first.size[2] * 1.6, first.size[2] + 20)
+    && o.size[2] <= 2 * Math.min(o.size[0], o.size[1])
+    && o.overhang <= first.overhang * 1.5 + 100));
+}
+
+/** Distinct orientations by score, best first; unfit ones only if nothing fits. */
+function rankOrientations(mesh: IndexedMesh, bed: Vec3, k = 10): Oriented[] {
   const { normals, areas, n } = triangleData(mesh);
   const groups = new Map<string, { n: Vec3; area: number }>();
   let total = 0;
@@ -134,14 +167,15 @@ export function orientCandidates(mesh: IndexedMesh, bed: Vec3, k = 3): Oriented[
   const candidates = [...groups.values()].sort((a, b) => b.area - a.area).slice(0, 10).map((g) => g.n);
   candidates.push([0, 0, -1]); // as modelled
 
-  const maxDim = Math.max(...bboxOf(mesh.positions).max.map((v, k) => v - bboxOf(mesh.positions).min[k])) || 1;
+  const box = bboxOf(mesh.positions);
+  const maxDim = Math.max(...box.max.map((v, i) => v - box.min[i])) || 1;
   const scored: { score: number; pos: Float32Array; contact: number; overhang: number }[] = [];
   for (const down of candidates) {
     const e = evaluate(mesh, down);
     const angle = minAreaRectAngle(e.pos);
     const pos = rotateZ(e.pos, angle);
     const b = bboxOf(pos);
-    const size = [0, 1, 2].map((k) => b.max[k] - b.min[k]);
+    const size = [0, 1, 2].map((i) => b.max[i] - b.min[i]);
     const fitsFlat = (size[0] <= bed[0] && size[1] <= bed[1]) || (size[1] <= bed[0] && size[0] <= bed[1]);
     const score = (fitsFlat && size[2] <= bed[2] ? 0 : 1e6)
       + (e.overhang / total) * 3 - (e.contact / total) * 1.5 + (size[2] / maxDim) * 0.6;
@@ -151,18 +185,10 @@ export function orientCandidates(mesh: IndexedMesh, bed: Vec3, k = 3): Oriented[
   const picked: Oriented[] = [];
   for (const c of scored) {
     if (picked.length >= k) break;
-    if (picked.length && c.score >= 1e6) break; // never fall back to an unfit orientation
+    if (picked.length && c.score >= 1e6 && scored[0].score < 1e6) break; // never fall back to an unfit orientation
     const o = finish(c.pos, c.contact, c.overhang, mesh);
-    // skip near-duplicates (same footprint and height)
     // skip near-duplicates: same size and same handedness (a flipped L nests differently, so keep it)
     if (picked.some((p) => p.size.every((v, i) => Math.abs(v - o.size[i]) < 0.5) && skew(p.mesh) === skew(o.mesh))) continue;
-    if (picked.length) {
-      // alternates must stay printable: not much taller than the best, and not a tall thin tower
-      const h0 = picked[0].size[2];
-      if (o.size[2] > Math.max(h0 * 1.6, h0 + 20)) continue;
-      if (o.size[2] > 2 * Math.min(o.size[0], o.size[1])) continue;
-      if (c.overhang > picked[0].overhang * 1.5 + 100) continue;
-    }
     picked.push(o);
   }
   return picked;

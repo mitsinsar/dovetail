@@ -118,7 +118,7 @@ score = 3.0 × overhang / totalArea      downward faces (steeper than 45°) not 
       + 0.6 × height / longestSide      lower is steadier and faster
 ```
 
-Orientations that don't fit the bed are dropped unless nothing fits. The part is then turned around Z to its minimum-area bounding rectangle (rotating calipers on the convex hull). Up to three distinct candidates are kept for the packer.
+Orientations that don't fit the bed are dropped unless nothing fits. The part is then turned around Z to its minimum-area bounding rectangle (rotating calipers on the convex hull). The six best distinct orientations are the part's pose options. Up to three of them that stay printable (not much taller than the best, not a tall thin tower, not much more overhang) are offered to the packer, which picks per part. When the user turns a part with ↻, `packPlates` gets that pose index and uses only it.
 
 ## Pack
 

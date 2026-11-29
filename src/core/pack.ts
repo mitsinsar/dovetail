@@ -3,13 +3,16 @@
 // placement, 4 rotations, new plate when nothing fits.
 import { bboxOf, type IndexedMesh } from './mesh';
 import type { Vec3 } from './ops';
-import { orientCandidates } from './orient';
+import { poseChoices } from './orient';
 
 export interface PlacedPart {
   index: number; // index into the input list
   plate: number;
   mesh: IndexedMesh; // oriented and positioned in plate coords (0..bed)
   fits: boolean;
+  pose: number; // index into the part's pose options (orient.ts poseOptions)
+  poses: number; // how many pose options the part has
+  overhang: number; // mm² of downward-facing area off the bed in this pose: needs support above a few mm²
 }
 
 export interface PackResult { plates: number; placed: PlacedPart[] }
@@ -127,21 +130,25 @@ class Plate {
 /**
  * Orient every part, then pack real footprints onto as few plates as possible.
  * `gap` is the spacing between parts; `margin` is kept free at the plate edge.
+ * `poses[i]`, when set, pins part i to that pose option instead of letting packing choose.
  */
-export function packPlates(meshes: IndexedMesh[], bed: Vec3, gap = 4, margin = 2): PackResult {
+export function packPlates(meshes: IndexedMesh[], bed: Vec3, gap = 4, margin = 2, poses: (number | undefined | null)[] = []): PackResult {
   const usableW = bed[0] - 2 * margin, usableH = bed[1] - 2 * margin;
   const cell = Math.max(1, Math.round(Math.max(usableW, usableH) / 160)); // ~160 cells across
   const pad = Math.ceil(gap / 2 / cell);
   // plate grid includes `pad` cells beyond the usable area: dilation may spill there, the part may not
   const W = Math.floor(usableW / cell) + 2 * pad, H = Math.floor(usableH / cell) + 2 * pad;
 
-  // each part: up to 3 orientations (best first), each with 4 rotations
+  // each part: up to 3 orientations (best first), or the one the user pinned, each with 4 rotations
   const items = meshes.map((m, index) => {
-    const opts = orientCandidates(m, bed, 3).map((o) => ({
-      height: o.size[2],
-      rots: [0, 1, 2, 3].map((q) => footprint(rotateZ(o.mesh, q), cell, pad)),
+    const { options, auto } = poseChoices(m, bed);
+    const pin = poses[index];
+    const use = pin != null && options.length ? [pin % options.length] : auto;
+    const opts = use.map((k) => ({
+      pose: k, height: options[k].size[2], overhang: options[k].overhang,
+      rots: [0, 1, 2, 3].map((q) => footprint(rotateZ(options[k].mesh, q), cell, pad)),
     }));
-    return { index, opts };
+    return { index, opts, poses: options.length };
   });
 
   // greedy packing is order-sensitive: try several part orders × strategies and
@@ -168,7 +175,7 @@ export function packPlates(meshes: IndexedMesh[], bed: Vec3, gap = 4, margin = 2
   return best!;
 }
 
-type Item = { index: number; opts: { height: number; rots: Footprint[] }[] };
+type Item = { index: number; poses: number; opts: { pose: number; height: number; overhang: number; rots: Footprint[] }[] };
 
 function bestSpot(plate: Plate, rots: Footprint[], usableW: number, usableH: number) {
   let best: { f: Footprint; x: number; y: number } | null = null;
@@ -194,7 +201,7 @@ function runPack(items: Item[], W: number, H: number, cell: number, margin: numb
     plates[pi].place(spot.f, spot.x, spot.y);
     // mask cell (x, y) holds part-min-corner minus pad cells; plate cell 0 sits pad cells before the margin
     const ox = margin + spot.x * cell, oy = margin + spot.y * cell;
-    placed.push({ index: it.index, plate: pi, mesh: translate(spot.f.mesh, [ox, oy, 0]), fits: opt.height <= bed[2] });
+    placed.push({ index: it.index, plate: pi, mesh: translate(spot.f.mesh, [ox, oy, 0]), fits: opt.height <= bed[2], pose: opt.pose, poses: it.poses, overhang: opt.overhang });
   };
   for (const it of items) {
     let done = false;
@@ -218,7 +225,8 @@ function runPack(items: Item[], W: number, H: number, cell: number, margin: numb
     }
     if (!done) { // too big for any plate: own plate, flagged
       plates.push(new Plate(W, H));
-      placed.push({ index: it.index, plate: plates.length - 1, mesh: translate(it.opts[0].rots[0].mesh, [margin, margin, 0]), fits: false });
+      const o = it.opts[0];
+      placed.push({ index: it.index, plate: plates.length - 1, mesh: translate(o.rots[0].mesh, [margin, margin, 0]), fits: false, pose: o.pose, poses: it.poses, overhang: o.overhang });
     }
   }
   placed.sort((a, b) => a.index - b.index);

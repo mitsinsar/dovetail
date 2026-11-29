@@ -43,3 +43,20 @@ run('frame', frame, 'peg'); run('frame', frame, 'dowel'); run('frame', frame, 'd
 run('block', Manifold.cube([600, 300, 100]), 'peg');
 run('arch', Manifold.cube([400, 60, 180]).subtract(Manifold.cylinder(60, 120, 120, 64).rotate([90, 0, 0]).translate([200, 60, 0])), 'dowel');
 run('tower', Manifold.cylinder(500, 100, 60, 64).subtract(Manifold.cylinder(500, 95, 55, 64).translate([0, 0, 3])), 'peg');
+
+// pinned poses: a 120×60×20 slab lies flat on its own, stands on edge when pinned to another pose
+{
+  const slab = toParts([Manifold.cube([120, 60, 20])])[0].mesh;
+  const auto = packPlates([slab], bed).placed[0];
+  const h = (p: typeof auto) => sizeOf(bboxOf(p.mesh.positions))[2];
+  if (auto.pose !== 0 || Math.abs(h(auto) - 20) > 0.01 || auto.poses < 2) throw new Error(`slab should lie flat by default (pose ${auto.pose}, h ${h(auto)})`);
+  const heights = [...Array(auto.poses).keys()].map((k) => {
+    const p = packPlates([slab], bed, 4, 2, [k]).placed[0];
+    if (p.pose !== k) throw new Error(`pinned pose ${k} not used`);
+    return Math.round(h(p));
+  });
+  if (!heights.includes(60) && !heights.includes(120)) throw new Error(`no standing pose offered: ${heights}`);
+  // a pin past the end wraps around
+  if (packPlates([slab], bed, 4, 2, [auto.poses]).placed[0].pose !== 0) throw new Error('pose index should wrap');
+  console.log(`poses: slab has ${auto.poses} poses, heights ${heights.join('/')}`);
+}

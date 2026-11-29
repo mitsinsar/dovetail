@@ -93,7 +93,9 @@ Printers differ. Before printing a big model, click **Test coupon** to download 
 
 ## 5. Plates and export
 
-Once the parts are cut, switch from **Assembly** to **Plates**. Each part is laid on its best flat face and packed onto as few plates as possible. The part list shows which plate each part is on (P1, P2, …).
+Once the parts are cut, switch from **Assembly** to **Plates**. Each part is laid on its best flat face and packed onto as few plates as possible. The part list shows which plate each part is on (P1, P2, …), and a **supports** tag when the part has overhangs that will need support in that pose.
+
+To print a part another way up, click its **↻** button: it moves to the next of up to six poses and the plates are repacked. A part you've turned keeps an orange ↻, and keeps its pose when you change connectors or clearances. Undo puts it back.
 
 ![Parts packed onto three plates](images/screenshots/04-plates.png)
 
